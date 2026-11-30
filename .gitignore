@@ -11,3 +11,6 @@ __pycache__/
 
 # Third-party projection exports: deployed from the local tree, kept out of git
 rankings/*.csv
+
+# rebuild_chop.py undo records (timestamps it inserted on Fly)
+rebuild_undo/

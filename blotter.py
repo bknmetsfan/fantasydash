@@ -2371,6 +2371,62 @@ def api_history(lid):
 
 _hist_cache = {}
 _hist_lock = threading.Lock()
+_sweat_cache = {}           # (lid, season, week) -> {rid: metrics}, past weeks only
+
+SWEAT_MAX_GAP = 900         # seconds; longer gaps between snapshots are dead time
+
+
+def sweat_week(con, lid, week, season):
+    """
+    How much each team sweated the chop this week: {rid: {sweat, avg, hours50,
+    peak}}. Time is measured in football played rather than wall clock: the
+    drop in the field's remaining projected points (sum of proj - pts) between
+    consecutive snapshots, so overnight gaps and pregame hours count for
+    nothing. avg = chop % averaged over that football; sweat = the same with a
+    linear ramp toward the end of the week (weight 2g at fraction g played,
+    so a constant chop % gives sweat = avg); hours50 = live wall-clock hours
+    spent at 50%+; peak = highest chop % while games were on.
+    """
+    key = (lid, season, week)
+    if key in _sweat_cache:
+        return _sweat_cache[key]
+    snaps = {}
+    for ts, rid, pts, proj in con.execute(
+            "SELECT ts, rid, pts, proj FROM team_snaps WHERE season=? AND league_id=? AND week=? ORDER BY ts",
+            (season, lid, week)):
+        snaps.setdefault(ts, {})[rid] = max(0.0, (proj or 0) - (pts or 0))
+    chop = {}
+    for ts, rid, c in con.execute("SELECT ts, rid, chop FROM chop_snaps WHERE season=? AND league_id=? AND week=?",
+                                  (season, lid, week)):
+        chop.setdefault(ts, {})[rid] = c
+    tss = sorted(snaps)
+    steps = []                      # (t0, t1, football played)
+    for t0, t1 in zip(tss, tss[1:]):
+        if t1 - t0 > SWEAT_MAX_GAP:
+            continue
+        both = snaps[t0].keys() & snaps[t1].keys()
+        played = sum(snaps[t0][r] for r in both) - sum(snaps[t1][r] for r in both)
+        steps.append((t0, t1, max(0.0, played)))
+    total = sum(s[2] for s in steps)
+    out = {}
+    done = 0.0
+    for t0, t1, w in steps:
+        g = (done + w / 2) / total if total else 0
+        done += w
+        for rid, c in (chop.get(t0) or {}).items():
+            m = out.setdefault(rid, {"avg": 0.0, "sweat": 0.0, "hours50": 0.0, "peak": 0.0})
+            if not w:               # nothing played: idle snapshots, no sweat
+                continue
+            m["avg"] += c * w / total
+            m["sweat"] += c * w * 2 * g / total
+            if c >= 50:
+                m["hours50"] += (t1 - t0) / 3600
+            m["peak"] = max(m["peak"], c)
+    out = {rid: {k: round(v, 1) for k, v in m.items()} for rid, m in out.items()}
+    current = (_cache["data"] or {}).get("week")
+    if current is not None and week < current:
+        _sweat_cache[key] = out
+    return out
 
 
 def history_payload(lid, week, season):
@@ -2447,6 +2503,17 @@ def history_payload(lid, week, season):
     con = connect_log()
     chop = {(ts, rid): c for ts, rid, c in con.execute(
         "SELECT ts, rid, chop FROM chop_snaps WHERE season=? AND league_id=? AND week=?", (season, lid, week))}
+    sweat = []
+    if chop:
+        wk_sweat = sweat_week(con, lid, week, season)
+        season_sum = {}
+        for w in weeks:
+            if w <= week:
+                for rid, m in (wk_sweat if w == week else sweat_week(con, lid, w, season)).items():
+                    season_sum[rid] = season_sum.get(rid, 0.0) + m["sweat"]
+        sweat = sorted(({"rid": rid, "name": names.get(rid, f"Roster {rid}"), **wk_sweat[rid],
+                         "season": round(season_sum.get(rid, 0.0), 1)}
+                        for rid in series if rid in wk_sweat), key=lambda s: -s["sweat"])
     con.close()
     series = {rid: [pt + [chop.get((pt[0], rid))] for pt in v] for rid, v in series.items()}
     step = max(1, max((len(v) for v in series.values()), default=1) // 400)
@@ -2458,7 +2525,7 @@ def history_payload(lid, week, season):
              for rid, v in series.items()]
     teams.sort(key=lambda t: -t["series"][-1][2])
     return {"week": week, "weeks": weeks, "league_id": lid, "mode": (live or {}).get("mode"), "teams": teams,
-            "has_chop": bool(chop)}
+            "has_chop": bool(chop), "sweat": sweat}
 
 
 def backfill_chop(lid, week, season=None, sims=3000):
@@ -2699,6 +2766,12 @@ PAGE = r"""<!doctype html>
   .chartbar select{font:inherit;font-size:12.5px;padding:2px 4px;border:1px solid var(--rule);background:var(--panel);color:var(--ink)}
   .chartbar a.on{color:var(--ink);font-weight:600;text-decoration:underline}
   .legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;margin-top:6px}
+  .sweat{margin-top:10px;max-width:560px}
+  .sweat h3{font-size:12px;font-weight:600;color:var(--mute);margin:8px 0 4px;cursor:help}
+  .sweat table{font-size:13px}
+  .sweat td,.sweat th{padding:3px 10px 3px 0}
+  .sweat td.num,.sweat th.num{text-align:right}
+  .sweat tr.me td{font-weight:600}
   .lg-item{cursor:pointer;white-space:nowrap}
   .lg-item input{vertical-align:middle;margin:0 2px 0 0}
   .pick{margin:0 0 18px;font-size:13px;color:var(--mute)}
@@ -2874,7 +2947,22 @@ function chartFrame(l, d, inner){
       <span class="pos"> · <a href="#" onclick="chartSel['${l.league_id}']=new Set(${JSON.stringify(d.teams.map(t=>t.rid))});tick();return false">all</a> · <a href="#" onclick="chartSel['${l.league_id}']=new Set();tick();return false">none</a></span></div>
     <div class="cplot">${inner}</div>
     <div class="legend">${legend}</div>
+    ${chartMode === 'chop' ? sweatTable(d) : ''}
   </div>`;
+}
+
+// Who sweated the chop most: chop % averaged over football played (not
+// clock time), ramped toward late in the week. Season = sum of weekly sweat.
+function sweatTable(d){
+  if (!d.sweat || !d.sweat.length) return '';
+  const me = new Set(d.teams.filter(t => t.me).map(t => t.rid));
+  const rows = d.sweat.map(s => `<tr${me.has(s.rid) ? ' class="me"' : ''}><td>${s.name}${me.has(s.rid) ? ' (you)' : ''}</td>
+    <td class="num"><b>${s.sweat.toFixed(1)}</b></td><td class="num">${s.avg.toFixed(1)}%</td>
+    <td class="num">${s.hours50 ? s.hours50.toFixed(1) : '—'}</td><td class="num">${Math.round(s.peak)}%</td>
+    <td class="num">${s.season.toFixed(1)}</td></tr>`).join('');
+  return `<div class="sweat"><h3 title="Chop % averaged over football played (the field's remaining projected points), weighted toward late in the week; a constant chop % gives the same number. Hours at 50%+ count live game time only.">Sweat · week ${d.week}</h3>
+    <table><thead><tr><th>team</th><th class="num">sweat</th><th class="num">avg chop</th><th class="num">hrs ≥50%</th><th class="num">peak</th><th class="num">season</th></tr></thead>
+    <tbody>${rows}</tbody></table></div>`;
 }
 
 // Hover: crosshair at the nearest snapshot and every plotted team's value then.

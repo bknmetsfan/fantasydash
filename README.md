@@ -12,17 +12,24 @@ Live at https://fantasydash.fly.dev (basic auth, any username, password = the
 ## What's on the page
 - **Guillotine cards**: live points, projected final, chop line and survival odds
   (Monte Carlo over remaining players). The drill-down shows the field with chop %,
-  FAAB left, lineups, and in Degenerates each team's projected final with its best
-  1–3 "get out of jail" bench swaps. Paris also tracks the weekly high score.
+  FAAB left, lineups, and in Degenerates each team's jail cards left (set by hand in
+  `CONFIG["jail_cards"]`) with its projected final after its best bench swaps, capped
+  at those cards. Paris also tracks the weekly high score ($10 a week, Weeks 1–15,
+  `CONFIG["weekly_prize"]`).
 - **Head to head**: win %, plus the vs-median game and Max PF in the dynasty leagues.
 - **Feed**: ESPN play-by-play for your players, priced in each league's scoring;
-  benched players optional.
+  benched players optional. Only the newest 60 plays, from games in progress (a
+  restart drops finished games' plays). Players are matched from play text by
+  initial + surname + team, ignoring names in parentheses (defenders).
 - **Exposure**: per player, how much each fantasy point matters across leagues.
 - **Waivers** (main page only): optimal lineup, slot holes, field FAAB, free agents
   ranked by Δ to your lineup this week and over three weeks (bye-aware), rest-of-season
   ranks, demand from other teams, bids history and price tags.
 - **Chart**: projected final, live points or chop % per team over the week, with a
-  hover tooltip.
+  hover tooltip. In chop % view, a **Sweat** table ranks who sweated the chop: chop %
+  averaged over football played (the field's remaining projected points, so overnight
+  gaps count for nothing), ramped toward late in the week; plus live hours at 50%+,
+  peak, and a season total.
 
 ## Files
 - `blotter.py` — everything: data fetching, simulation, Flask app and the page
@@ -31,6 +38,10 @@ Live at https://fantasydash.fly.dev (basic auth, any username, password = the
   `"mult": 1.5` for FLEX and "unique" players). A banner shows when it's stale.
 - `rankings/` — rest-of-season projection exports (FanDuel Research), one source per
   filename prefix; gitignored, see `rankings/README.md`. Blended with Sleeper.
+- `rebuild_chop.py` — fills gaps in a week's chart (the machine sleeps when nobody's
+  looking) from ESPN play-by-play, pinned to the logged snapshots on either side, and
+  writes them to the Fly log. `.venv/bin/python rebuild_chop.py [--week N] [--dry-run]`;
+  undo with `--undo rebuild_undo/<file>.json`. Needs flyctl logged in.
 - `title_odds.py` — rough title odds by simulating the rest of the season (chops +
   FAAB auctions). Script only: `.venv/bin/python title_odds.py [league_id ...]`.
 - `espn.json` — ESPN cookies (gitignored, local only; on Fly they're secrets).
@@ -62,5 +73,7 @@ without a viewer) and Tue/Wed nights with `?waivers=1` (pre-bid boards + bid syn
 1. After Monday night: `curl -u x:$BLOTTER_PASSWORD 'https://fantasydash.fly.dev/tick?waivers=1'`,
    then check the Waivers boards. Manual-chop leagues (Degenerates, Red Queen's) need
    `CONFIG["pending_chop"]` only if a chop is decided but not yet executed in Sleeper.
-2. Optional: drop a fresh FanDuel ROS export in `rankings/` (delete the old one) and deploy.
-3. Before Sunday: update `manual.json` with the eliminator lineup and deploy.
+2. If the chart has holes (the GitHub cron is throttled and doesn't cover Wednesday,
+   Thanksgiving or Friday games): `.venv/bin/python rebuild_chop.py`.
+3. Optional: drop a fresh FanDuel ROS export in `rankings/` (delete the old one) and deploy.
+4. Before Sunday: update `manual.json` with the eliminator lineup and deploy.
