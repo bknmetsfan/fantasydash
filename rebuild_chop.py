@@ -15,7 +15,9 @@ each gap between two logged snapshots from ESPN play-by-play:
 
 Rows go into team_snaps / chop_snaps on Fly with INSERT OR IGNORE (never over
 real data), and the inserted timestamps are saved under rebuild_undo/ so a
-rebuild can be removed again. It first hits /tick, which logs a fresh real
+rebuild can be removed again. Where the log starts after the week's first
+kickoff or stops before its last game ends, it adds an anchor (zeros before
+kickoff; Sleeper's official finals once the week is over). It first hits /tick, which logs a fresh real
 snapshot, so a gap running up to now has an anchor at its end.
 
     .venv/bin/python rebuild_chop.py                      # Paris, current week
@@ -62,11 +64,16 @@ def wake(tick=True):
 def fly_python(code, data=None):
     """Run `code` with python3 on the Fly machine; `data` (bytes) is staged at
     /tmp/rebuild.data first. Returns stdout."""
-    def ssh(cmd):
+    def ssh(cmd, retry=True):
         out = subprocess.run(["flyctl", "ssh", "console", "--app", APP, "-C", f"sh -c '{cmd}'"],
                              capture_output=True, text=True, timeout=300)
         if out.returncode:
-            raise RuntimeError(out.stderr.strip() or out.stdout.strip())
+            err = out.stderr.strip() or out.stdout.strip()
+            # The machine auto-stops when idle, e.g. while the rebuild computes.
+            if retry and ("no started VMs" in err or "handshake failed" in err):
+                wake(tick=False)
+                return ssh(cmd, retry=False)
+            raise RuntimeError(err)
         return out.stdout
     if data is not None:
         blob = base64.b64encode(gzip.compress(data)).decode()
@@ -98,7 +105,7 @@ def dump_logged(lid, week, season):
     return remote_json(REMOTE_HEAD + f"""
 L, W, S = {lid!r}, {week}, {season!r}
 emit({{
-  "players": con.execute("SELECT ts, rid, pid, pos, act, proj, rem FROM players WHERE season=? AND week=? AND league_id=?", (S, W, L)).fetchall(),
+  "players": con.execute("SELECT ts, rid, pid, pos, act, proj, rem, team FROM players WHERE season=? AND week=? AND league_id=?", (S, W, L)).fetchall(),
   "team_ts": [t for (t,) in con.execute("SELECT DISTINCT ts FROM team_snaps WHERE season=? AND week=? AND league_id=?", (S, W, L))],
 }})
 """)
@@ -113,6 +120,7 @@ def espn_games(week):
     for ev in sb.get("events", []):
         state = ev["status"]["type"]["state"]
         if state == "pre":
+            games["_pending"] = True
             continue
         sm = requests.get(f"{b.ESPN_SITE}/summary?event={ev['id']}", headers=b.ESPN_UA, timeout=20).json()
         drives = sm.get("drives") or {}
@@ -199,17 +207,21 @@ def rebuild(lid, week, season):
     alive = {str(m["roster_id"]): [p for p in m["starters"] if p and p != "0"]
              for m in b.get(f"/league/{lid}/matchups/{week}") if any(p and p != "0" for p in m.get("starters") or [])}
     logged = dump_logged(lid, week, season)
-    snaps = {}
-    for ts, rid, pid, pos, act, proj, rem in logged["players"]:
+    snaps, logged_team = {}, {}
+    for ts, rid, pid, pos, act, proj, rem, team in logged["players"]:
+        if team:
+            logged_team[pid] = team       # the team he played for that week, not today's
         if rid in alive:
             snaps.setdefault(ts, {}).setdefault(rid, {})[pid] = {"act": act, "proj": proj, "rem": rem, "pos": pos}
     real = sorted(snaps)
     rebuilt_before = set(logged["team_ts"]) - set(real)
     games = espn_games(week)
+    pending = games.pop("_pending", False)
     tls = remaining_timelines(games)
-    team_of = lambda pid: players.get(pid, {}).get("team")
+    team_of = lambda pid: logged_team.get(pid) or players.get(pid, {}).get("team")
     book = [{"id": pid, "name": players.get(pid, {}).get("name", pid), "team": team_of(pid),
-             "for": ["P"], "against": [], "pts": 0} for ids in alive.values() for pid in ids]
+             "for": ["P"], "against": [], "pts": 0}
+            for pid in {p for ids in alive.values() for p in ids} | {p for s in snaps.values() for d in s.values() for p in d}]
     cum = play_points(games, book, scoring)
     final_stats = b.load_stats(season, week)
 
@@ -243,10 +255,40 @@ def rebuild(lid, week, season):
                 return d["proj"], d["pos"]
         return 0.0, players.get(pid, {}).get("pos", "WR")
 
-    starters = {p for ids in alive.values() for p in ids}
+    # Synthetic anchors where the log starts late or stops early: before the
+    # week's first kickoff everyone sits at 0 (projections from the first
+    # logged snapshot); once every game is final, Sleeper's official stats
+    # for the last logged lineup. Without them the edges can't be rebuilt.
+    synth = []
+    starts = [tl[0][0] for tl, _ in tls.values() if tl]
+    ends = [end for _, end in tls.values() if end]
+    if real and starts and real[0] > min(starts):
+        t0 = int(min(starts)) - 120
+        snaps[t0] = {rid: {pid: {**d, "act": 0.0, "rem": 1.0} for pid, d in lineup.items()}
+                     for rid, lineup in snaps[real[0]].items()}
+        synth.append(t0)
+    if real and ends and not pending and real[-1] < max(ends) + 90:
+        t9 = int(max(ends)) + 120
+        snaps[t9] = {rid: {pid: {**d, "act": round(final_pts(pid), 2), "rem": 0.0} for pid, d in lineup.items()}
+                     for rid, lineup in snaps[real[-1]].items()}
+        synth.append(t9)
+    real = sorted(snaps)
+
+    starters = {p for ids in alive.values() for p in ids} | {p for s in snaps.values() for d in s.values() for p in d}
     play_times = sorted({t for c in (cum.get(p, []) for p in starters) for t, _ in c[1:]})
     live_times = sorted(t for tl, _ in tls.values() for t, _ in tl)
     team_rows, chop_rows, gaps = [], [], []
+
+    def emit(t, dets):
+        sims = b.simulate(dets, SIMS)
+        rids = list(dets)
+        low = np.array([sims[r] for r in rids]).argmin(axis=0)
+        share = np.bincount(low, minlength=len(rids)) / len(low)
+        for rid, c in zip(rids, share):
+            pts = sum(d["act"] for d in dets[rid].values())
+            fin = sum(d["act"] + d["proj"] * d["rem"] for d in dets[rid].values())
+            team_rows.append((season, week, lid, int(t), rid, round(pts, 2), round(fin, 2)))
+            chop_rows.append((season, week, lid, int(t), rid, round(100 * float(c), 1)))
     for t1, t2 in zip(real, real[1:]):
         if t2 - t1 < MIN_GAP or any(t1 < t < t2 for t in rebuilt_before):
             continue
@@ -260,25 +302,25 @@ def rebuild(lid, week, season):
         gaps.append((t1, t2, len(times)))
         for t in sorted(times):
             dets = {}
-            for rid, ids in alive.items():
+            for rid, final_ids in alive.items():
+                # The lineup the log had at the gap's end (what the real line
+                # was summing), else Sleeper's final starters.
+                ids = list(snaps[t2].get(rid) or snaps[t1].get(rid) or final_ids)
                 dets[rid] = {}
                 for pid in ids:
                     proj, pos = proj_of(rid, pid, t1, t2)
                     dets[rid][pid] = {"act": round(act_at(rid, pid, t, t1, t2), 2), "proj": proj,
                                       "rem": rem_at(tls, team_of(pid), t), "pos": pos}
-            sims = b.simulate(dets, SIMS)
-            rids = list(dets)
-            low = np.array([sims[r] for r in rids]).argmin(axis=0)
-            share = np.bincount(low, minlength=len(rids)) / len(low)
-            for rid, c in zip(rids, share):
-                pts = sum(d["act"] for d in dets[rid].values())
-                fin = sum(d["act"] + d["proj"] * d["rem"] for d in dets[rid].values())
-                team_rows.append((season, week, lid, int(t), rid, round(pts, 2), round(fin, 2)))
-                chop_rows.append((season, week, lid, int(t), rid, round(100 * float(c), 1)))
+            emit(t, dets)
+    for t in synth:                       # the anchors themselves are new rows too
+        if t not in rebuilt_before:
+            emit(t, snaps[t])
     # Sanity: the last rebuilt point of each gap should sit on the next real one.
     worst = 0.0
     for t1, t2, _ in gaps:
         last = max(r[3] for r in team_rows if t1 < r[3] < t2)
+        if t2 in synth:
+            continue                      # nothing real to compare against
         for r in (r for r in team_rows if r[3] == last):
             real_pts = sum(d["act"] for d in snaps[t2].get(r[4], {}).values())
             worst = max(worst, abs(r[5] - real_pts))

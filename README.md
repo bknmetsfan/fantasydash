@@ -39,8 +39,9 @@ Live at https://fantasydash.fly.dev (basic auth, any username, password = the
 - `rankings/` — rest-of-season projection exports (FanDuel Research), one source per
   filename prefix; gitignored, see `rankings/README.md`. Blended with Sleeper.
 - `rebuild_chop.py` — fills gaps in a week's chart (the machine sleeps when nobody's
-  looking) from ESPN play-by-play, pinned to the logged snapshots on either side, and
-  writes them to the Fly log. `.venv/bin/python rebuild_chop.py [--week N] [--dry-run]`;
+  looking) from ESPN play-by-play, pinned to the logged snapshots on either side (or to
+  zeros before the first kickoff and Sleeper's official finals once the week is over, when
+  the log starts late or stops early), and writes them to the Fly log. `.venv/bin/python rebuild_chop.py [--week N] [--dry-run]`;
   undo with `--undo rebuild_undo/<file>.json`. Needs flyctl logged in.
 - `title_odds.py` — rough title odds by simulating the rest of the season (chops +
   FAAB auctions). Script only: `.venv/bin/python title_odds.py [league_id ...]`.
