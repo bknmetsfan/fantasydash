@@ -26,10 +26,15 @@ Live at https://fantasydash.fly.dev (basic auth, any username, password = the
   ranked by Δ to your lineup this week and over three weeks (bye-aware), rest-of-season
   ranks, demand from other teams, bids history and price tags.
 - **Chart**: projected final, live points or chop % per team over the week, with a
-  hover tooltip. In chop % view, a **Sweat** table ranks who sweated the chop: chop %
-  averaged over football played (the field's remaining projected points, so overnight
-  gaps count for nothing), ramped toward late in the week; plus live hours at 50%+,
-  peak, and a season total.
+  hover tooltip. **Sweat** (in chop % and sweat views) ranks who sweated the chop: chop %
+  averaged over the week's football (drops in the field's remaining projected points,
+  so overnight gaps count for nothing), weighted 2g toward the end of the week, so a
+  steady 30% scores 30. Also live hours at 50%+, peak, and a season total. A week in
+  progress shows sweat so far (its remaining football counts in the total). The
+  **sweat** view plots each team's running sweat through the week, plus a season chart
+  of running totals for every manager (dashed lines end at a team's chop week).
+  Each snapshot's chop % is rescaled over Sleeper's field for that week, and snapshots
+  with no chop row carry the last one.
 
 ## Files
 - `blotter.py` — everything: data fetching, simulation, Flask app and the page

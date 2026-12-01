@@ -10,6 +10,7 @@ ESPN leagues go in espn.json (see espn.example.json; needs espn_s2 + SWID).
 """
 
 import base64
+import bisect
 import datetime
 import hashlib
 import zlib
@@ -2385,7 +2386,9 @@ def sweat_week(con, lid, week, season):
     nothing. avg = chop % averaged over that football; sweat = the same with a
     linear ramp toward the end of the week (weight 2g at fraction g played,
     so a constant chop % gives sweat = avg); hours50 = live wall-clock hours
-    spent at 50%+; peak = highest chop % while games were on.
+    spent at 50%+; peak = highest chop % while games were on. For a week in
+    progress, the football still to play counts in the total, so the numbers
+    are sweat accumulated so far. "series" is each team's running sweat.
     """
     key = (lid, season, week)
     if key in _sweat_cache:
@@ -2399,6 +2402,16 @@ def sweat_week(con, lid, week, season):
     for ts, rid, c in con.execute("SELECT ts, rid, chop FROM chop_snaps WHERE season=? AND league_id=? AND week=?",
                                   (season, lid, week)):
         chop.setdefault(ts, {})[rid] = c
+    # Only the week's field (Sleeper's matchups for the week). Early in the
+    # season the live sim also kept already-chopped teams, which soaked up
+    # part of the chop %; rescale each snapshot over the real field.
+    try:
+        field = {str(m["roster_id"]) for m in get(f"/league/{lid}/matchups/{week}")
+                 if any(p and p != "0" for p in m.get("starters") or [])}
+    except Exception:
+        field = set()
+    field = field or {r for c in chop.values() for r in c}
+    snaps = {ts: {r: v for r, v in d.items() if r in field} for ts, d in snaps.items()}
     tss = sorted(snaps)
     steps = []                      # (t0, t1, football played)
     for t0, t1 in zip(tss, tss[1:]):
@@ -2407,13 +2420,31 @@ def sweat_week(con, lid, week, season):
         both = snaps[t0].keys() & snaps[t1].keys()
         played = sum(snaps[t0][r] for r in both) - sum(snaps[t1][r] for r in both)
         steps.append((t0, t1, max(0.0, played)))
-    total = sum(s[2] for s in steps)
-    out = {}
-    done = 0.0
+    # The week's whole football: played so far plus what the field still has
+    # to play, so a week in progress accumulates toward its final value.
+    # (Past weeks: none; a starter who never played can leave a stale
+    # projection in the last snapshot.)
+    current = (_cache["data"] or {}).get("week")
+    in_progress = current is None or week >= current
+    remaining = sum(snaps[tss[-1]].values()) if tss and in_progress else 0.0
+    # Snapshots without a chop row (early weeks: chop_snaps came later and was
+    # backfilled only at plotted points) carry the last known chop %.
+    last, resolved = None, []
     for t0, t1, w in steps:
+        last = chop.get(t0) or last
+        if last:
+            resolved.append((t0, t1, w, last))
+    steps = resolved
+    total = sum(s[2] for s in steps) + remaining
+    out, series = {}, {}
+    done = 0.0
+    for t0, t1, w, at in steps:
         g = (done + w / 2) / total if total else 0
         done += w
-        for rid, c in (chop.get(t0) or {}).items():
+        at = {rid: c for rid, c in at.items() if rid in field}
+        mass = sum(at.values())
+        for rid, c in at.items():
+            c = c * 100 / mass if mass else c
             m = out.setdefault(rid, {"avg": 0.0, "sweat": 0.0, "hours50": 0.0, "peak": 0.0})
             if not w:               # nothing played: idle snapshots, no sweat
                 continue
@@ -2422,9 +2453,10 @@ def sweat_week(con, lid, week, season):
             if c >= 50:
                 m["hours50"] += (t1 - t0) / 3600
             m["peak"] = max(m["peak"], c)
-    out = {rid: {k: round(v, 1) for k, v in m.items()} for rid, m in out.items()}
-    current = (_cache["data"] or {}).get("week")
-    if current is not None and week < current:
+            series.setdefault(rid, []).append((t1, m["sweat"]))
+    out = {rid: {**{k: round(v, 1) for k, v in m.items()}, "series": [(t, round(v, 2)) for t, v in series.get(rid, [])]}
+           for rid, m in out.items()}
+    if not in_progress:
         _sweat_cache[key] = out
     return out
 
@@ -2503,19 +2535,39 @@ def history_payload(lid, week, season):
     con = connect_log()
     chop = {(ts, rid): c for ts, rid, c in con.execute(
         "SELECT ts, rid, chop FROM chop_snaps WHERE season=? AND league_id=? AND week=?", (season, lid, week))}
-    sweat = []
+    sweat, season_sweat, running = [], [], {}
     if chop:
         wk_sweat = sweat_week(con, lid, week, season)
-        season_sum = {}
-        for w in weeks:
-            if w <= week:
-                for rid, m in (wk_sweat if w == week else sweat_week(con, lid, w, season)).items():
-                    season_sum[rid] = season_sum.get(rid, 0.0) + m["sweat"]
-        sweat = sorted(({"rid": rid, "name": names.get(rid, f"Roster {rid}"), **wk_sweat[rid],
+        # Season: every team that ever played a week (eliminated ones too),
+        # running total after each week up to the one being viewed.
+        by_week = {w: (wk_sweat if w == week else sweat_week(con, lid, w, season)) for w in weeks if w <= week}
+        cum, season_sum = {}, {}
+        for w in sorted(by_week):
+            for rid, m in by_week[w].items():
+                season_sum[rid] = season_sum.get(rid, 0.0) + m["sweat"]
+            for rid in by_week[w]:        # a chopped team's line ends at its last week
+                cum.setdefault(rid, []).append([w, round(season_sum[rid], 1)])
+        all_names = dict(names)
+        if any(rid not in all_names for rid in cum) and not lid.startswith(("espn:", "manual:")):
+            all_names.update({k: v for k, v in roster_names(lid).items() if k not in all_names})
+        season_sweat = sorted(({"rid": rid, "name": all_names.get(rid, f"Roster {rid}"), "alive": rid in series,
+                                "cum": v} for rid, v in cum.items()), key=lambda t: -t["cum"][-1][1])
+        sweat = sorted(({"rid": rid, "name": names.get(rid, f"Roster {rid}"),
+                         **{k: v for k, v in wk_sweat[rid].items() if k != "series"},
                          "season": round(season_sum.get(rid, 0.0), 1)}
                         for rid in series if rid in wk_sweat), key=lambda s: -s["sweat"])
+        running = {rid: m["series"] for rid, m in wk_sweat.items()}
     con.close()
-    series = {rid: [pt + [chop.get((pt[0], rid))] for pt in v] for rid, v in series.items()}
+
+    def run_at(rid, ts):
+        # Running sweat at a snapshot: the last value at or before it.
+        pts = running.get(rid) or []
+        i = bisect.bisect_right([t for t, _ in pts], ts) - 1
+        return pts[i][1] if i >= 0 else (0.0 if pts else None)
+    series = {rid: [pt + [chop.get((pt[0], rid)), run_at(rid, pt[0])] for pt in v] for rid, v in series.items()}
+    for rid, v in series.items():     # sweat keeps accruing after the last score moved
+        if v and running.get(rid):
+            v[-1][4] = running[rid][-1][1]
     step = max(1, max((len(v) for v in series.values()), default=1) // 400)
     my_rid = str((live or {}).get("my_rid", ""))
     opp = (live or {}).get("opp_name")
@@ -2525,7 +2577,7 @@ def history_payload(lid, week, season):
              for rid, v in series.items()]
     teams.sort(key=lambda t: -t["series"][-1][2])
     return {"week": week, "weeks": weeks, "league_id": lid, "mode": (live or {}).get("mode"), "teams": teams,
-            "has_chop": bool(chop), "sweat": sweat}
+            "has_chop": bool(chop), "sweat": sweat, "season_sweat": season_sweat}
 
 
 def backfill_chop(lid, week, season=None, sims=3000):
@@ -2767,6 +2819,7 @@ PAGE = r"""<!doctype html>
   .chartbar a.on{color:var(--ink);font-weight:600;text-decoration:underline}
   .legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;margin-top:6px}
   .sweat{margin-top:10px;max-width:560px}
+  .sweat.season{max-width:none}
   .sweat h3{font-size:12px;font-weight:600;color:var(--mute);margin:8px 0 4px;cursor:help}
   .sweat table{font-size:13px}
   .sweat td,.sweat th{padding:3px 10px 3px 0}
@@ -2868,8 +2921,8 @@ function historyChart(l, d){
     chartSel[l.league_id] = new Set([...bottom, ...d.teams.filter(t => t.me || t.opp).map(t => t.rid)]);
   }
   const sel = chartSel[l.league_id];
-  const mode = chartMode === 'chop' && !d.has_chop ? 'proj' : chartMode;
-  const idx = {proj: 2, pts: 1, chop: 3}[mode];
+  const mode = (chartMode === 'chop' && !d.has_chop) || (chartMode === 'sweat' && !(d.sweat || []).length) ? 'proj' : chartMode;
+  const idx = {proj: 2, pts: 1, chop: 3, sweat: 4}[mode];
   const fmt = v => mode === 'chop' ? `${Math.round(v)}%` : v.toFixed(1);
   const shown = d.teams.filter(t => sel.has(t.rid));
   const W = 820, H = 300, L = 48, R = 56, T = 12, B = 30;
@@ -2883,7 +2936,7 @@ function historyChart(l, d){
   let y0, y1, step;
   if (mode === 'chop'){ y0 = 0; y1 = 100; step = 25; }
   else {
-    y0 = Math.min(...ys, mode === 'pts' ? 0 : Infinity); y1 = Math.max(...ys);
+    y0 = Math.min(...ys, mode === 'pts' || mode === 'sweat' ? 0 : Infinity); y1 = Math.max(...ys);
     if (y1 - y0 < 10) y1 = y0 + 10;
     step = niceStep(y1 - y0); y0 = Math.floor(y0 / step) * step; y1 = Math.ceil(y1 / step) * step;
   }
@@ -2943,12 +2996,52 @@ function chartFrame(l, d, inner){
     <div class="chartbar"><span class="pos">week <select onchange="chartSetWeek('${l.league_id}',+this.value)">${(d.weeks || [d.week]).map(w => `<option value="${w}" ${w === d.week ? 'selected' : ''}>${w}</option>`).join('')}</select> · </span>
       <a href="#" class="${chartMode === 'proj' ? 'on' : ''}" onclick="chartMode='proj';tick();return false">projected final</a> ·
       <a href="#" class="${chartMode === 'pts' ? 'on' : ''}" onclick="chartMode='pts';tick();return false">live points</a>${d.has_chop ? ` ·
-      <a href="#" class="${chartMode === 'chop' ? 'on' : ''}" onclick="chartMode='chop';tick();return false">chop %</a>` : ''}
+      <a href="#" class="${chartMode === 'chop' ? 'on' : ''}" onclick="chartMode='chop';tick();return false">chop %</a>` : ''}${(d.sweat || []).length ? ` ·
+      <a href="#" class="${chartMode === 'sweat' ? 'on' : ''}" onclick="chartMode='sweat';tick();return false">sweat</a>` : ''}
       <span class="pos"> · <a href="#" onclick="chartSel['${l.league_id}']=new Set(${JSON.stringify(d.teams.map(t=>t.rid))});tick();return false">all</a> · <a href="#" onclick="chartSel['${l.league_id}']=new Set();tick();return false">none</a></span></div>
     <div class="cplot">${inner}</div>
     <div class="legend">${legend}</div>
-    ${chartMode === 'chop' ? sweatTable(d) : ''}
+    ${chartMode === 'chop' || chartMode === 'sweat' ? sweatTable(d) : ''}
+    ${chartMode === 'sweat' ? seasonSweatChart(d) : ''}
   </div>`;
+}
+
+// Season sweat: running total after each week, every team that ever played
+// (eliminated teams dashed, flat after their chop). Hover a line for its name.
+function seasonSweatChart(d){
+  const ss = d.season_sweat || [];
+  if (!ss.length || ss[0].cum.length < 2) return '';
+  const weeks = [...new Set(ss.flatMap(t => t.cum.map(p => p[0])))].sort((a, b) => a - b);
+  const W = 820, H = 300, L = 48, R = 150, T = 12, B = 28;
+  const top = Math.max(...ss.map(t => t.cum[t.cum.length - 1][1]), 1);
+  const step = niceStep(top), y1 = Math.ceil(top / step) * step;
+  const X = w => L + (weeks.indexOf(w)) / Math.max(1, weeks.length - 1) * (W - L - R);
+  const Y = v => T + (1 - v / y1) * (H - T - B);
+  const alive = d.teams.map(t => t.rid);
+  const me = new Set(d.teams.filter(t => t.me).map(t => t.rid));
+  let k = 0;
+  const col = t => { const i = alive.indexOf(t.rid); return PALETTE[(i >= 0 ? i : alive.length + k++) % PALETTE.length]; };
+  let g = '';
+  for (let v = 0; v <= y1 + 1e-9; v += step)
+    g += `<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--rule)"/><text x="${L-8}" y="${Y(v)+4}" text-anchor="end" font-size="12" fill="var(--mute)">${+v.toFixed(1)}</text>`;
+  weeks.forEach(w => { g += `<text x="${X(w)}" y="${H-8}" text-anchor="middle" font-size="12" fill="var(--mute)">${w}</text>`; });
+  const ends = [];
+  let gone = '';
+  const lines = ss.map(t => {
+    const c = col(t), last = t.cum[t.cum.length - 1];
+    const path = t.cum.map((p, i) => `${i ? 'L' : 'M'}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(' ');
+    if (t.alive) ends.push({y: Y(last[1]), text: `${t.name}${me.has(t.rid) ? ' (you)' : ''} ${last[1].toFixed(0)}`, col: c});
+    else gone += `<circle cx="${X(last[0])}" cy="${Y(last[1])}" r="2.5" fill="${c}" opacity=".8"/><text x="${X(last[0]) + 4}" y="${Y(last[1]) - 4}" font-size="10" fill="var(--mute)">${t.name} ${last[1].toFixed(0)}</text>`;
+    return `<path d="${path}" fill="none" stroke="${c}" stroke-width="${me.has(t.rid) ? 2.5 : 1.6}" ${t.alive ? '' : 'stroke-dasharray="4,3" opacity=".55"'}><title>${t.name}${t.alive ? '' : ' (chopped wk ' + last[0] + ')'}: ${last[1].toFixed(1)}</title></path>`;
+  }).join('') + gone;
+  ends.sort((a, b) => b.y - a.y);
+  for (let i = 0; i < ends.length; i++){
+    ends[i].y = Math.min(ends[i].y, H - B - 2);
+    if (i && ends[i-1].y - ends[i].y < 12) ends[i].y = ends[i-1].y - 12;
+  }
+  const labels = ends.map(e => `<text x="${W - R + 6}" y="${e.y + 4}" font-size="11" fill="${e.col}">${e.text}</text>`).join('');
+  return `<div class="sweat season"><h3 title="Running total of weekly sweat. Dashed lines end where a team was chopped.">Season sweat · through week ${d.week}</h3>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;font-family:'IBM Plex Mono',monospace">${g}${lines}${labels}</svg></div>`;
 }
 
 // Who sweated the chop most: chop % averaged over football played (not
