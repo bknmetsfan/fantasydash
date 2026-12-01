@@ -32,7 +32,8 @@ Live at https://fantasydash.fly.dev (basic auth, any username, password = the
   steady 30% scores 30. Also live hours at 50%+, peak, and a season total. A week in
   progress shows sweat so far (its remaining football counts in the total). The
   **sweat** view plots each team's running sweat through the week, plus a season chart
-  of running totals for every manager (dashed lines end at a team's chop week).
+  of running totals for every manager (dashed lines end at a team's chop week; checkboxes
+  and all · alive · none pick who's shown).
   Each snapshot's chop % is rescaled over Sleeper's field for that week, and snapshots
   with no chop row carry the last one.
 

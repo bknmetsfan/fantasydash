@@ -2889,6 +2889,10 @@ function benchBlock(l){
 // ---- history chart ----
 const hist = {};            // league_id -> {ts, data}
 const chartSel = {};        // league_id -> Set of rids shown
+const seasonSel = {};       // league_id -> Set of rids shown on the season sweat chart
+// JSON for an inline onclick="..." attribute: its double quotes must be escaped.
+function attrJSON(v){ return JSON.stringify(v).replace(/"/g, '&quot;'); }
+function seasonToggle(lid, rid){ const s = seasonSel[lid]; s.has(rid) ? s.delete(rid) : s.add(rid); tick(); }
 const chartWeek = {};       // league_id -> week being viewed (undefined = current)
 let chartMode = 'proj';     // 'proj' | 'pts'
 const PALETTE = ['#1F6F4A','#A6402B','#2B5FA6','#B07A16','#6B3FA0','#0F8B8D','#C2185B','#5D6D1E',
@@ -2998,7 +3002,7 @@ function chartFrame(l, d, inner){
       <a href="#" class="${chartMode === 'pts' ? 'on' : ''}" onclick="chartMode='pts';tick();return false">live points</a>${d.has_chop ? ` ·
       <a href="#" class="${chartMode === 'chop' ? 'on' : ''}" onclick="chartMode='chop';tick();return false">chop %</a>` : ''}${(d.sweat || []).length ? ` ·
       <a href="#" class="${chartMode === 'sweat' ? 'on' : ''}" onclick="chartMode='sweat';tick();return false">sweat</a>` : ''}
-      <span class="pos"> · <a href="#" onclick="chartSel['${l.league_id}']=new Set(${JSON.stringify(d.teams.map(t=>t.rid))});tick();return false">all</a> · <a href="#" onclick="chartSel['${l.league_id}']=new Set();tick();return false">none</a></span></div>
+      <span class="pos"> · <a href="#" onclick="chartSel['${l.league_id}']=new Set(${attrJSON(d.teams.map(t=>t.rid))});tick();return false">all</a> · <a href="#" onclick="chartSel['${l.league_id}']=new Set();tick();return false">none</a></span></div>
     <div class="cplot">${inner}</div>
     <div class="legend">${legend}</div>
     ${chartMode === 'chop' || chartMode === 'sweat' ? sweatTable(d) : ''}
@@ -3009,18 +3013,28 @@ function chartFrame(l, d, inner){
 // Season sweat: running total after each week, every team that ever played
 // (eliminated teams dashed, flat after their chop). Hover a line for its name.
 function seasonSweatChart(d){
-  const ss = d.season_sweat || [];
-  if (!ss.length || ss[0].cum.length < 2) return '';
-  const weeks = [...new Set(ss.flatMap(t => t.cum.map(p => p[0])))].sort((a, b) => a - b);
+  const all = d.season_sweat || [];
+  if (!all.length || all[0].cum.length < 2) return '';
+  const lid = d.league_id;
+  if (!seasonSel[lid]) seasonSel[lid] = new Set(all.map(t => t.rid));
+  const sel = seasonSel[lid];
+  // Colours fixed per team (live teams match the weekly chart), whatever is shown.
+  const aliveIds = d.teams.map(t => t.rid);
+  let k = 0;
+  const colOf = {};
+  all.forEach(t => { const i = aliveIds.indexOf(t.rid); colOf[t.rid] = PALETTE[(i >= 0 ? i : aliveIds.length + k++) % PALETTE.length]; });
+  const me = new Set(d.teams.filter(t => t.me).map(t => t.rid));
+  const legend = all.map(t => { const on = sel.has(t.rid), last = t.cum[t.cum.length - 1];
+    return `<label class="lg-item" style="opacity:${on ? 1 : .45}"><input type="checkbox" ${on ? 'checked' : ''} onclick="event.stopPropagation();seasonToggle('${lid}','${t.rid}')"> <span style="color:${colOf[t.rid]}">${t.alive ? '■' : '▫'}</span> ${t.name}${me.has(t.rid) ? ' (you)' : ''}${t.alive ? '' : ` <span class="pos">wk ${last[0]}</span>`}</label>`; }).join('');
+  const bar = `<span class="pos"><a href="#" onclick="seasonSel['${lid}']=new Set(${attrJSON(all.map(t => t.rid))});tick();return false">all</a> · <a href="#" onclick="seasonSel['${lid}']=new Set(${attrJSON(all.filter(t => t.alive).map(t => t.rid))});tick();return false">alive</a> · <a href="#" onclick="seasonSel['${lid}']=new Set();tick();return false">none</a></span>`;
+  const ss = all.filter(t => sel.has(t.rid));
+  const weeks = [...new Set(all.flatMap(t => t.cum.map(p => p[0])))].sort((a, b) => a - b);
   const W = 820, H = 300, L = 48, R = 150, T = 12, B = 28;
-  const top = Math.max(...ss.map(t => t.cum[t.cum.length - 1][1]), 1);
+  const top = Math.max(...ss.map(t => t.cum[t.cum.length - 1][1]), 10);
   const step = niceStep(top), y1 = Math.ceil(top / step) * step;
   const X = w => L + (weeks.indexOf(w)) / Math.max(1, weeks.length - 1) * (W - L - R);
   const Y = v => T + (1 - v / y1) * (H - T - B);
-  const alive = d.teams.map(t => t.rid);
-  const me = new Set(d.teams.filter(t => t.me).map(t => t.rid));
-  let k = 0;
-  const col = t => { const i = alive.indexOf(t.rid); return PALETTE[(i >= 0 ? i : alive.length + k++) % PALETTE.length]; };
+  const col = t => colOf[t.rid];
   let g = '';
   for (let v = 0; v <= y1 + 1e-9; v += step)
     g += `<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--rule)"/><text x="${L-8}" y="${Y(v)+4}" text-anchor="end" font-size="12" fill="var(--mute)">${+v.toFixed(1)}</text>`;
@@ -3040,8 +3054,10 @@ function seasonSweatChart(d){
     if (i && ends[i-1].y - ends[i].y < 12) ends[i].y = ends[i-1].y - 12;
   }
   const labels = ends.map(e => `<text x="${W - R + 6}" y="${e.y + 4}" font-size="11" fill="${e.col}">${e.text}</text>`).join('');
-  return `<div class="sweat season"><h3 title="Running total of weekly sweat. Dashed lines end where a team was chopped.">Season sweat · through week ${d.week}</h3>
-    <svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;font-family:'IBM Plex Mono',monospace">${g}${lines}${labels}</svg></div>`;
+  return `<div class="sweat season" onclick="event.stopPropagation()"><h3 title="Running total of weekly sweat. Dashed lines end where a team was chopped.">Season sweat · through week ${d.week}</h3>
+    <div class="chartbar">${bar}</div>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;font-family:'IBM Plex Mono',monospace">${g}${lines}${labels}</svg>
+    <div class="legend">${legend}</div></div>`;
 }
 
 // Who sweated the chop most: chop % averaged over football played (not
