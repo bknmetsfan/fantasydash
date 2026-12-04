@@ -70,7 +70,7 @@ def fly_python(code, data=None):
         if out.returncode:
             err = out.stderr.strip() or out.stdout.strip()
             # The machine auto-stops when idle, e.g. while the rebuild computes.
-            if retry and ("no started VMs" in err or "handshake failed" in err):
+            if retry and any(s in err for s in ("no started VMs", "handshake failed", "tunnel unavailable", "timed out")):
                 wake(tick=False)
                 return ssh(cmd, retry=False)
             raise RuntimeError(err)
