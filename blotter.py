@@ -2869,6 +2869,12 @@ function toggleSection(id){
   try { localStorage.setItem('collapsed', JSON.stringify([...collapsed])); localStorage.setItem('toggled', JSON.stringify([...userToggled])); } catch(e){}
   tick();
 }
+function setSection(id, fold){   // like toggleSection, but for sections whose default isn't in `collapsed`
+  fold ? collapsed.add(id) : collapsed.delete(id);
+  userToggled.add(id);
+  try { localStorage.setItem('collapsed', JSON.stringify([...collapsed])); localStorage.setItem('toggled', JSON.stringify([...userToggled])); } catch(e){}
+  tick();
+}
 const userToggled = new Set((() => { try { return JSON.parse(localStorage.getItem('toggled') || '[]'); } catch(e){ return []; } })());
 function section(id, title, body, count, autoCollapse){
   // autoCollapse: fold by default (e.g. an empty feed) unless the user has toggled this section themselves.
@@ -3342,7 +3348,11 @@ function prizeBlock(l){
       <td class="r num pos">${w.margin == null ? '—' : '+' + f2(w.margin)}</td>
       <td class="r num pos">${mine == null ? '—' : `${f2(mine)} <span style="font-size:11px">(#${rank} of ${Object.keys(w.scores).length})</span>`}</td></tr>`;
   }).join('');
-  return `<h3>Weekly high score${p.amount ? ` · $${p.amount} a week` : ''} · leading now: ${p.leader.name} ${f2(p.leader.pts)} · projected: ${p.proj_leader.name} ${f2(p.proj_leader.proj)}</h3>
+  // Folded by default (one header line); a click opens the history and the choice is remembered.
+  const id = 'prize-' + l.league_id, c = userToggled.has(id) ? collapsed.has(id) : true;
+  const head = `<h3 style="cursor:pointer" onclick="event.stopPropagation(); setSection('${id}', ${!c})"><span class="caret">${c ? '▸' : '▾'}</span> Weekly high score${p.amount ? ` · $${p.amount} a week` : ''} · leading now: ${p.leader.name} ${f2(p.leader.pts)} · projected: ${p.proj_leader.name} ${f2(p.proj_leader.proj)}</h3>`;
+  if (c) return head;
+  return `${head}
     ${p.weeks.length ? `<table><tr><th>Wk</th><th>Winner</th><th class="r">Pts</th><th class="r">Over 2nd</th><th class="r">${l.team ? l.team : 'You'}</th></tr>${rows}</table>
     <div class="pos" style="font-size:12.5px;margin:4px 0 10px">Season: ${p.tally.map(t => `${t.name} ×${t.wins}${money(t.won)}`).join(' · ')}</div>` : '<div class="pos">No completed weeks yet.</div>'}`;
 }

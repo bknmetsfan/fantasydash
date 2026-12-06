@@ -17,7 +17,8 @@ Live at https://fantasydash.fly.dev (basic auth, any username, password = the
   FAAB left, lineups, and in Degenerates each team's jail cards left (set by hand in
   `CONFIG["jail_cards"]`) with its projected final after its best bench swaps, capped
   at those cards. Paris also tracks the weekly high score ($10 a week, Weeks 1–15,
-  `CONFIG["weekly_prize"]`).
+  `CONFIG["weekly_prize"]`); the block shows one line (leader and projected leader)
+  until you click it open for the week-by-week winners, and the browser remembers it.
 - **Head to head**: win %, plus the vs-median game and Max PF in the dynasty leagues.
 - **Feed**: ESPN play-by-play for your players, priced in each league's scoring;
   benched players optional. Only the newest 60 plays, from games in progress (a
