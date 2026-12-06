@@ -671,6 +671,10 @@ def build_feed(book, players=None, scoring_by_tag=None, with_all=False):
                 "id": pl.get("id"), "ts": ts, "t": time.strftime("%H:%M", time.localtime(ts)),
                 "game": game_label(g["label"], pl), "q": f"Q{q}" if q and q <= 4 else "OT", "minor": minor,
                 "clock": (pl.get("clock") or {}).get("displayValue", ""),
+                # Down and distance before the snap ('3rd & 9 at DET 32'); none
+                # on kickoffs, extra points and other non-downs.
+                "dd": (pl.get("start") or {}).get("downDistanceText", "")
+                      if 1 <= ((pl.get("start") or {}).get("down") or 0) <= 4 else "",
                 "text": re.sub(r"^\((?:Shotgun|No Huddle|No Huddle, Shotgun)\)\s*", "", text),
                 "scoring": bool(pl.get("scoringPlay")),
                 "players": [{"id": h["id"], "name": h["name"], "for": h["for"], "against": h["against"],
@@ -3442,7 +3446,7 @@ function feedRows(feed, all){
     return `<div class="fev ${e.scoring ? 'score' : ''} ${all && !e.players.length ? 'other' : ''}">
       <span class="num pos ft">${e.t}<br><span style="font-size:11px">${e.q} ${e.clock}</span></span>
       <span class="fname">${who ? who + '<br>' : ''}<span class="pos" style="font-size:12px">${e.game}</span></span>
-      <span class="fwhat ${e.scoring ? '' : 'pos'}">${e.text}</span>
+      <span class="fwhat ${e.scoring ? '' : 'pos'}">${e.dd ? `<span class="pos" style="font-size:11px">${e.dd.replace(/&/g, '&amp;')}</span><br>` : ''}${e.text}</span>
       <span class="tags long">${fors}</span>
       <span class="tags short">${agst}</span>
     </div>`;
