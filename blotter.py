@@ -3295,16 +3295,25 @@ function poolDetail(l){
     </div>`;
 }
 
+function recOf(l, rid){   // W-L(-T) from the league's standings, '' if unknown
+  const t = (l.standings || []).find(x => String(x.rid) === String(rid));
+  return t ? `${t.w}-${t.l}${t.t ? '-' + t.t : ''}` : '';
+}
+function oppRid(l){
+  const p = (l.matchups || []).find(p => p.length === 2 && p.some(x => String(x.rid) === String(l.my_rid)));
+  return p ? p.find(x => String(x.rid) !== String(l.my_rid)).rid : null;
+}
 function h2hDetail(l){
   const me = l.my_rid;
   const med = t => t.median_pct == null ? '' : ` <span style="font-size:11px" title="chance of a top-half score">m${Math.round(t.median_pct)}%</span>`;
+  const rc = t => { const r = recOf(l, t.rid); return r ? ` <span class="pos" style="font-size:11px">${r}</span>` : ''; };
   const row = (a,b) => {
     const lead = a.pts - b.pts, plead = a.proj - b.proj;
     const cls = x => x > 0 ? 'long' : (x < 0 ? 'short' : '');
     return `<tr class="${a.rid === me || b.rid === me ? 'me' : ''}">
-      <td>${a.name}</td><td class="r num ${cls(lead)}">${f2(a.pts)}</td><td class="r num pos">${f2(a.proj)}${med(a)}</td>
+      <td>${a.name}${rc(a)}</td><td class="r num ${cls(lead)}">${f2(a.pts)}</td><td class="r num pos">${f2(a.proj)}${med(a)}</td>
       <td class="pos" style="padding:3px 10px">v</td>
-      <td>${b.name}</td><td class="r num ${cls(-lead)}">${f2(b.pts)}</td><td class="r num pos">${f2(b.proj)}${med(b)}</td>
+      <td>${b.name}${rc(b)}</td><td class="r num ${cls(-lead)}">${f2(b.pts)}</td><td class="r num pos">${f2(b.proj)}${med(b)}</td>
       <td class="r num pos">${a.win_pct === undefined ? '' : `${Math.round(a.win_pct)}%`}</td></tr>`;
   };
   return `<div class="detail">
@@ -3385,7 +3394,7 @@ function h2hRow(l){
   const m = l.margin ?? 0, pm = l.proj_margin ?? null;
   const c = m >= 0 ? 'long' : 'short';
   return `<div class="row-h2h" onclick="toggle('${l.league_id}')">
-    <span>${l.name} <span class="pos">vs ${l.opp_name ?? '—'}${l.best_ball ? ' · best ball' : ''}${l.source === 'espn' ? ' · espn' : ''}</span></span>
+    <span>${l.name}${recOf(l, l.my_rid) ? ` <span class="pos">(${recOf(l, l.my_rid)})</span>` : ''} <span class="pos">vs ${l.opp_name ?? '—'}${recOf(l, oppRid(l)) ? ` (${recOf(l, oppRid(l))})` : ''}${l.best_ball ? ' · best ball' : ''}${l.source === 'espn' ? ' · espn' : ''}</span></span>
     <span class="num"><span class="${c}">${m >= 0 ? '+' : ''}${m.toFixed(2)}</span>
       &nbsp;<span class="pos">${l.my_points.toFixed(2)} – ${(l.opp_points ?? 0).toFixed(2)}</span>
       ${pm === null ? '' : `&nbsp;<span class="pos">· proj final <span class="${pm >= 0 ? 'long' : 'short'}">${pm >= 0 ? '+' : ''}${pm.toFixed(2)}</span> (${l.my_proj.toFixed(2)} – ${l.opp_proj.toFixed(2)})</span>`}

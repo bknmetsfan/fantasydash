@@ -20,6 +20,8 @@ Live at https://fantasydash.fly.dev (basic auth, any username, password = the
   `CONFIG["weekly_prize"]`); the block shows one line (leader and projected leader)
   until you click it open for the week-by-week winners, and the browser remembers it.
 - **Head to head**: win %, plus the vs-median game and Max PF in the dynasty leagues.
+  W-L records show beside you and your opponent on each row and beside every team in
+  the drill-down's week scoreboard (Sleeper records include the median game).
 - **Feed**: ESPN play-by-play for your players, priced in each league's scoring;
   benched players optional. Only the newest 60 plays, from games in progress (a
   restart drops finished games' plays). Players are matched from play text by
