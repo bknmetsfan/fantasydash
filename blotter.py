@@ -96,6 +96,7 @@ _log_last = {"ts": 0.0}
 OT_TEAMS = set()          # teams currently in overtime, for the "left" column
 _plays_cache = {}         # espn game id -> {"ts", "plays", "teams"}
 FEED_MAX = 60             # plays shown in the feed
+FEED_ALL_MAX = 150        # plays kept for the feed's "all plays" mode
 
 
 # ----------------------------------------------------------------------------
@@ -568,12 +569,14 @@ def price(stats, scoring, key=None):
     return round(sum(v * (scoring or {}).get(k, 0) for k, v in stats.items()), 2)
 
 
-def build_feed(book, players=None, scoring_by_tag=None):
+def build_feed(book, players=None, scoring_by_tag=None, with_all=False):
     """
     Plays involving anyone in `book` (dicts with id/name/team/for/against/
     pts), newest first. Players are matched
     from ESPN's participant list (full names), falling back to the
     'J.Gibbs' tokens in the play text matched by initial + surname + team.
+    with_all: return (that feed, every play from the games in progress), the
+    second newest first and tagged with the same players where they appear.
     """
     by_name, by_last = {}, {}
     for p in book:
@@ -594,15 +597,18 @@ def build_feed(book, players=None, scoring_by_tag=None):
         for pl in g["plays"]:
             text = (pl.get("text") or "").strip()
             ptype = (pl.get("type") or {}).get("text", "")
-            if not text or ptype in ("Two-minute warning", "End Period", "End of Half", "End of Game", "Timeout"):
+            if not text or ptype in ("Two-minute warning", "End Period", "End of Half", "End of Game", "Timeout",
+                                     "Official Timeout", "Coin Toss"):
                 continue
             # Only plays that move a fantasy score: drop incompletions, sacks,
-            # penalties, punts, kneels, spikes and non-scoring kickoffs.
-            if not pl.get("scoringPlay") and (
+            # penalties, punts, kneels, spikes and non-scoring kickoffs
+            # (they still show in "all plays").
+            minor = not pl.get("scoringPlay") and (
                 ptype in FEED_SKIP_TYPES
                 or "pass incomplete" in text.lower()
                 or "penalty" in ptype.lower()
-            ):
+            )
+            if minor and not with_all:
                 continue
             hits, roles = {}, {}
             for part in pl.get("participants") or []:
@@ -640,7 +646,7 @@ def build_feed(book, players=None, scoring_by_tag=None):
                         else:
                             role = "rush"
                         roles.setdefault(hit["id"], role)
-            if not hits:
+            if not hits and not with_all:
                 continue
             try:
                 ts = time.mktime(time.strptime(pl.get("wallclock", "")[:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone
@@ -663,7 +669,7 @@ def build_feed(book, players=None, scoring_by_tag=None):
                 return d, mults
             out.append({
                 "id": pl.get("id"), "ts": ts, "t": time.strftime("%H:%M", time.localtime(ts)),
-                "game": g["label"], "q": f"Q{q}" if q and q <= 4 else "OT",
+                "game": game_label(g["label"], pl), "q": f"Q{q}" if q and q <= 4 else "OT", "minor": minor,
                 "clock": (pl.get("clock") or {}).get("displayValue", ""),
                 "text": re.sub(r"^\((?:Shotgun|No Huddle|No Huddle, Shotgun)\)\s*", "", text),
                 "scoring": bool(pl.get("scoringPlay")),
@@ -673,7 +679,15 @@ def build_feed(book, players=None, scoring_by_tag=None):
                             for h in hits.values()],
             })
     out.sort(key=lambda e: -e["ts"])
-    return out[:FEED_MAX]
+    mine = [e for e in out if e["players"] and not e["minor"]][:FEED_MAX]
+    return (mine, out[:FEED_ALL_MAX]) if with_all else mine
+
+
+def game_label(label, pl):
+    """'KC @ LAR' -> 'KC 14 @ LAR 10' with the score after this play."""
+    away, sep, home = label.partition(" @ ")
+    a, h = pl.get("awayScore"), pl.get("homeScore")
+    return f"{away} {a} @ {home} {h}" if sep and a is not None and h is not None else label
 
 
 def win_pct(a, b):
@@ -1656,12 +1670,12 @@ def build():
     scoring_by_tag = {lg["name"][:14]: {"scoring": lg.get("scoring"), "key": lg.get("scoring_key"),
                                         "mults": lg.get("mults") or {}}
                       for lg in out_leagues if lg["mode"] != "error"}
-    feed = build_feed(list(watch.values()), players, scoring_by_tag)
+    feed, feed_all = build_feed(list(watch.values()), players, scoring_by_tag, with_all=True)
     log_snapshot(CONFIG["season"], week, out_leagues)   # pops the _log rows
     for lg in out_leagues:
         lg.pop("_log", None)
 
-    return {"week": week, "leagues": out_leagues, "book": book, "feed": feed,
+    return {"week": week, "leagues": out_leagues, "book": book, "feed": feed, "feed_all": feed_all,
             "favorite": CONFIG["favorite_league"], "updated": time.strftime("%H:%M:%S")}
 
 
@@ -2795,6 +2809,7 @@ PAGE = r"""<!doctype html>
   .detail table.lineup td{white-space:nowrap}
   .detail table.lineup td:nth-child(3){white-space:normal;font-size:12px;min-width:160px}
   .detail h3 .num{color:var(--ink)}
+  .fev.other{opacity:.85}
   .fev{display:grid;grid-template-columns:52px 1.1fr 2.4fr 1fr 1fr;gap:10px;align-items:baseline;
        padding:6px 0;border-bottom:1px solid var(--rule);font-size:13.5px}
   .fev.score .fwhat{color:var(--ink);font-weight:500}
@@ -3388,9 +3403,10 @@ function playerDetail(p){
     </table></div></td></tr>`;
 }
 
-function feedRows(feed){
-  if (!feed || !feed.length) return '<div class="pos" style="padding:6px 0 10px">No plays involving your players in games currently in progress.</div>';
-  const shown = showMinor ? feed : feed.slice(0, 12);
+function feedRows(feed, all){
+  if (!feed || !feed.length) return `<div class="pos" style="padding:6px 0 10px">${all ? 'No games in progress.' : 'No plays involving your players in games currently in progress.'}</div>`;
+  const first = all ? 30 : 12;
+  const shown = showMinor ? feed : feed.slice(0, first);
   const rows = shown.map(e => {
     const dfmt = (p, tag) => {
       const v = (p.deltas || {})[tag]; if (v == null) return '';
@@ -3401,16 +3417,16 @@ function feedRows(feed){
     const tagList = side => { const seen = new Set(); return e.players.flatMap(p => p[side].map(t => `${t}${dfmt(p, t)}`)).filter(x => !seen.has(x) && seen.add(x)).join('<br>'); };
     const fors = tagList('for'), agst = tagList('against');
     const who = e.players.map(p => `<b>${p.name}</b>${p.role ? ` <span class="pos">(${p.role})</span>` : ''}${p.pts != null ? ` <span class="num pos">${p.pts.toFixed(1)}</span>` : ''}`).join('<br>');
-    return `<div class="fev ${e.scoring ? 'score' : ''}">
+    return `<div class="fev ${e.scoring ? 'score' : ''} ${all && !e.players.length ? 'other' : ''}">
       <span class="num pos ft">${e.t}<br><span style="font-size:11px">${e.q} ${e.clock}</span></span>
-      <span class="fname">${who}<br><span class="pos" style="font-size:12px">${e.game}</span></span>
+      <span class="fname">${who ? who + '<br>' : ''}<span class="pos" style="font-size:12px">${e.game}</span></span>
       <span class="fwhat ${e.scoring ? '' : 'pos'}">${e.text}</span>
       <span class="tags long">${fors}</span>
       <span class="tags short">${agst}</span>
     </div>`;
   }).join('');
   const head = `<div class="fev fhead"><span></span><span>Player</span><span>Play</span><span>Yours in</span><span>Against in</span></div>`;
-  const more = feed.length > 12 ? `<div class="pos" style="font-size:12px;margin-top:6px"><a href="#" onclick="showMinor=!showMinor;tick();return false">${showMinor ? 'show fewer' : `show all ${feed.length}`}</a></div>` : '';
+  const more = feed.length > first ? `<div class="pos" style="font-size:12px;margin-top:6px"><a href="#" onclick="showMinor=!showMinor;tick();return false">${showMinor ? 'show fewer' : `show all ${feed.length}`}</a></div>` : '';
   return head + rows + more;
 }
 
@@ -3426,7 +3442,16 @@ function feedFilter(feed){
     .filter(e => e.players.length);
 }
 function satToggle(){
-  return `<label class="pos" style="font-size:12px;display:inline-block;margin:0 0 6px" onclick="event.stopPropagation()"><input type="checkbox" ${feedSat ? 'checked' : ''} onchange="setFeedSat(this.checked)"> include benched players</label>`;
+  return `<label class="pos" style="font-size:12px;display:inline-block;margin:0 0 6px" onclick="event.stopPropagation()"><input type="checkbox" ${feedSat ? 'checked' : ''} onchange="setFeedSat(this.checked)"> include benched players</label>`
+    + `<label class="pos" style="font-size:12px;display:inline-block;margin:0 0 6px 14px" onclick="event.stopPropagation()"><input type="checkbox" ${feedAll ? 'checked' : ''} onchange="setFeedAll(this.checked)"> all plays</label>`;
+}
+// "All plays": every play from the games in progress, yours still tagged.
+let feedAll = (() => { try { return localStorage.getItem('feedAll') === '1'; } catch(e){ return false; } })();
+function setFeedAll(on){ feedAll = on; try { localStorage.setItem('feedAll', on ? '1' : '0'); } catch(e){} tick(); }
+function feedFilterAll(feed){
+  return (feed || []).map(e => ({...e, players: e.players
+      .map(p => ({...p, for: feedSat ? p.for : p.for.filter(t => !t.endsWith('(sat)'))}))
+      .filter(p => p.for.length || p.against.length)}));
 }
 
 function bookRows(book){
@@ -3499,8 +3524,8 @@ async function tick(){
   if (pools.length) html += section('pools', 'Guillotine', pools.map(chopCard).join(''));
   if (h2h.length) html += section('h2h', 'Head to head', h2h.map(h2hRow).join(''));
   if (manual.length) html += section('solo', 'Solo', manual.map(manualRow).join(''));
-  const fd = feedFilter(d.feed);
-  html += section('feed', 'Feed', satToggle() + feedRows(fd), fd.length, !fd.length);
+  const fd = feedAll ? feedFilterAll(d.feed_all) : feedFilter(d.feed);
+  html += section('feed', 'Feed', satToggle() + feedRows(fd, feedAll), fd.length, !fd.length && !feedAll);
   const bookHtml = `<table>
     <tr><th>Player</th><th class="r">Pts</th><th class="r">Proj final</th><th class="r" title="root x remaining projection: swing still on the table">Impact</th><th class="r" title="pp of survival/win per fantasy point, summed over leagues">Root /pt</th><th>Leagues</th></tr>
     ${bookRows(d.book)}</table>`;
