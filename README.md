@@ -10,6 +10,8 @@ Live at https://fantasydash.fly.dev (basic auth, any username, password = the
 `/l/1389387283332874240` (Red Queen's).
 
 ## What's on the page
+- Leagues where your roster is chopped (Sleeper's `settings.eliminated`) are left out
+  entirely, including their leaguemate pages.
 - **Guillotine cards**: live points, projected final, chop line and survival odds
   (Monte Carlo over remaining players). The drill-down shows the field with chop %,
   FAAB left, lineups, and in Degenerates each team's jail cards left (set by hand in
