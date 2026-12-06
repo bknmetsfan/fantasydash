@@ -1326,8 +1326,11 @@ def build():
         # field forever. Also covers the Tue/Wed gap before Sleeper builds
         # the new week (no matchups at all -> skip the league this refresh).
         roster_players = {r["roster_id"]: r.get("players") or [] for r in rosters}
-        matchups = [m for m in matchups
-                    if roster_players.get(m["roster_id"]) or any(p and p != "0" for p in (m.get("starters") or []))]
+        # Sleeper marks chopped rosters with the week they went out; manual-chop
+        # leagues can still carry their old lineup in this week's matchups.
+        chopped = {r["roster_id"] for r in rosters if (r.get("settings") or {}).get("eliminated")}
+        matchups = [m for m in matchups if m["roster_id"] not in chopped and
+                    (roster_players.get(m["roster_id"]) or any(p and p != "0" for p in (m.get("starters") or [])))]
         if not matchups:
             continue
         by_roster = {m["roster_id"]: m for m in matchups}
