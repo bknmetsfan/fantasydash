@@ -998,16 +998,32 @@ def load_espn(week, players, games, stats):
     out = []
     for lc in cfg.get("leagues", []):
         lid = f"espn:{lc['league_id']}"
+        hit = _espn_leagues.get(lid)
         def fetch():
-            lg = League(league_id=int(lc["league_id"]), year=int(CONFIG["season"]),
-                        espn_s2=cfg.get("espn_s2"), swid=cfg.get("swid"))
+            # League() downloads settings, teams and the player pool (35 s on a
+            # slow ESPN day); box_scores() is the live part (a few seconds). Keep
+            # the League for an hour and only re-pull box scores. A League that
+            # finishes after we've timed out still lands in the cache for next time.
+            if hit and time.time() - hit[0] < ESPN_LEAGUE_TTL:
+                lg = hit[1]
+            else:
+                lg = League(league_id=int(lc["league_id"]), year=int(CONFIG["season"]),
+                            espn_s2=cfg.get("espn_s2"), swid=cfg.get("swid"))
+                _espn_leagues[lid] = (time.time(), lg)
             return lg, lg.box_scores(week)
+        def stale():                       # expired League, fresh box scores
+            return hit[1], hit[1].box_scores(week)
         try:
             # espn-api issues requests with no timeout; when ESPN hangs, so
             # would the whole build (and every thread queued behind it).
-            ex = ThreadPoolExecutor(max_workers=1)
+            ex = ThreadPoolExecutor(max_workers=2)
             try:
-                lg, boxes = ex.submit(fetch).result(timeout=20)
+                try:
+                    lg, boxes = ex.submit(fetch).result(timeout=20)
+                except FutureTimeout:
+                    if not hit:
+                        raise
+                    lg, boxes = ex.submit(stale).result(timeout=20)
             finally:
                 ex.shutdown(wait=False)        # a hung fetch thread is abandoned, not joined
         except FutureTimeout:
@@ -1215,6 +1231,8 @@ def past_pf(lid, week):
     return hit
 
 
+_espn_leagues = {}         # "espn:<id>" -> (fetched_at, espn_api League); see the ESPN fetch
+ESPN_LEAGUE_TTL = 3600
 _prize_weeks = {}          # (league_id, week) -> that week's final scores; completed weeks only
 
 
