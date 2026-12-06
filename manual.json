@@ -3,18 +3,18 @@
     "name": "Eliminator.gg",
     "scoring": "eliminator",
     "starters": [
-      "Jayden Daniels",
-      "Cam Skattebo",
-      "Omarion Hampton",
-      "Ja'Marr Chase",
-      "KC Concepcion Jr.",
-      "Antonio Williams",
-      "Darren Waller",
+      "Joe Milton III",
+      "Jahmyr Gibbs",
+      "Tyler Allgeier",
+      "Jaxon Smith-Njigba",
+      "Malachi Fields",
+      "Harrison Wallace III",
+      "Nate Boerkircher",
       {
-        "name": "Bucky Irving",
+        "name": "Bijan Robinson",
         "mult": 1.5
       }
     ],
-    "week": 12
+    "week": 13
   }
 ]
