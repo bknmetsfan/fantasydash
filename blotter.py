@@ -821,6 +821,7 @@ def load_manual(players, projections, stats, games, week):
     manual.json format:
       [{"name": "Eliminator.gg", "scoring": "eliminator",
         "starters": ["Jalen Hurts", {"name": "Nico Collins", "mult": 1.5}]}]
+    "eliminated": true hides the team (kept in the file for the record).
     scoring is ppr | half_ppr | std | eliminator (see manual_score); mult is
     a per-player multiplier for eliminator-style boosts. Names are matched
     loosely against the Sleeper player map. No opponent, so this is just a
@@ -836,6 +837,8 @@ def load_manual(players, projections, stats, games, week):
 
     out = []
     for team in json.loads(MANUAL_FILE.read_text()):
+        if team.get("eliminated"):          # out of that contest: drop it from the page
+            continue
         scoring = team.get("scoring", "ppr")
         stale = team.get("week") is not None and team.get("week") != week
         resolved, missed, mults = [], [], {}

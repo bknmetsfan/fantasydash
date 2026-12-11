@@ -50,13 +50,20 @@ Live at https://fantasydash.fly.dev (basic auth, any username, password = the
   (inline HTML/JS in `PAGE`). Settings in the `CONFIG` dict near the top.
 - `manual.json` — the eliminator.gg lineup; update weekly (`"week"`, eight starters,
   `"mult": 1.5` for FLEX and "unique" players). A banner shows when it's stale.
+  `"eliminated": true` hides an entry (Chris was eliminated from eliminator.gg after Week 13).
 - `rankings/` — rest-of-season projection exports (FanDuel Research), one source per
   filename prefix; gitignored, see `rankings/README.md`. Blended with Sleeper.
 - `rebuild_chop.py` — fills gaps in a week's chart (the machine sleeps when nobody's
   looking) from ESPN play-by-play, pinned to the logged snapshots on either side (or to
   zeros before the first kickoff and Sleeper's official finals once the week is over, when
   the log starts late or stops early), and writes them to the Fly log. `.venv/bin/python rebuild_chop.py [--week N] [--dry-run]`;
-  undo with `--undo rebuild_undo/<file>.json`. Needs flyctl logged in.
+  undo with `--undo rebuild_undo/<file>.json`. Needs flyctl logged in. Finished games'
+  ESPN summaries are cached in `espn_cache/` (gitignored) and live fetches are spaced
+  1.5 s apart, so dry run + real run + reruns cost ESPN one call per game.
+- `waiver_board.py` — waiver board for a guillotine league (default Paris): FAAB, my
+  drop costs, the chopped roster + free agents ranked by lineup gain over the next 3
+  weeks with each rival's gain, recent won/lost bids.
+  `PYTHONPATH=. .venv/bin/python waiver_board.py [--healthy "Name"] [--show "Name"]`.
 - `title_odds.py` — rough title odds by simulating the rest of the season (chops +
   FAAB auctions). Script only: `.venv/bin/python title_odds.py [league_id ...]`.
 - `espn.json` — ESPN cookies (gitignored, local only; on Fly they're secrets).
@@ -91,4 +98,5 @@ without a viewer) and Tue/Wed nights with `?waivers=1` (pre-bid boards + bid syn
 2. If the chart has holes (the GitHub cron is throttled and doesn't cover Wednesday,
    Thanksgiving or Friday games): `.venv/bin/python rebuild_chop.py`.
 3. Optional: drop a fresh FanDuel ROS export in `rankings/` (delete the old one) and deploy.
-4. Before Sunday: update `manual.json` with the eliminator lineup and deploy.
+4. Before Sunday: update `manual.json` with the eliminator lineup and deploy (no longer
+   needed while the entry is `"eliminated": true`).

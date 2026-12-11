@@ -113,6 +113,24 @@ emit({{
 
 # ------------------------------------------------------------- ESPN replay
 
+ESPN_CACHE = Path(__file__).parent / "espn_cache"     # finished games' summaries (gitignored)
+
+
+def espn_summary(event_id, final):
+    """One game's ESPN summary. Finished games are cached on disk so dry runs,
+    reruns and redo after undo don't hit ESPN again; live ones are always fetched.
+    Calls are spaced out: a burst of fetches got this Mac 403'd by ESPN in 12/2026."""
+    path = ESPN_CACHE / f"{event_id}.json.gz"
+    if final and path.exists():
+        return json.loads(gzip.decompress(path.read_bytes()))
+    time.sleep(1.5)
+    sm = requests.get(f"{b.ESPN_SITE}/summary?event={event_id}", headers=b.ESPN_UA, timeout=20).json()
+    if final:
+        ESPN_CACHE.mkdir(exist_ok=True)
+        path.write_bytes(gzip.compress(json.dumps(sm).encode()))
+    return sm
+
+
 def espn_games(week):
     sb = requests.get(f"{b.ESPN_SITE}/scoreboard?dates={b.CONFIG['season']}&seasontype=2&week={week}",
                       headers=b.ESPN_UA, timeout=15).json()
@@ -122,7 +140,7 @@ def espn_games(week):
         if state == "pre":
             games["_pending"] = True
             continue
-        sm = requests.get(f"{b.ESPN_SITE}/summary?event={ev['id']}", headers=b.ESPN_UA, timeout=20).json()
+        sm = espn_summary(ev["id"], state == "post")
         drives = sm.get("drives") or {}
         raw = [pl for d in drives.get("previous") or [] for pl in d.get("plays") or []]
         raw += (drives.get("current") or {}).get("plays") or []

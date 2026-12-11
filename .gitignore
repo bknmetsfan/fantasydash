@@ -14,3 +14,4 @@ rankings/*.csv
 
 # rebuild_chop.py undo records (timestamps it inserted on Fly)
 rebuild_undo/
+espn_cache/
