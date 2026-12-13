@@ -22,6 +22,12 @@ Live at https://fantasydash.fly.dev (basic auth, any username, password = the
 - **Head to head**: win %, plus the vs-median game and Max PF in the dynasty leagues.
   W-L records show beside you and your opponent on each row and beside every team in
   the drill-down's week scoreboard (Sleeper records include the median game).
+  The drill-down's Standings table toggles (remembered per browser) between **now**
+  (official, through last week), **live** (as if every game ended at the current score)
+  and **projected** (as if projected finals hold): W-L, this week's result(s) (median leagues
+  add a top-half win), PF, ▲/▼ moves, and a red line at the playoff cut (top 6 in all
+  three leagues). Ties broken by PF; ESPN divisions aren't modelled. Live/projected only
+  show through the last regular-season week.
 - **Feed**: ESPN play-by-play for your players, priced in each league's scoring;
   benched players optional. Only the newest 60 plays, from games in progress (a
   restart drops finished games' plays). Players are matched from play text by

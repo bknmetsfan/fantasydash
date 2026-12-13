@@ -1122,6 +1122,8 @@ def load_espn(week, players, games, stats):
                     "starters": my_ids, "starters_proj": my_proj,
                     "players_points": my_actual,
                     "matchups": league_matchups, "standings": standings, "my_rid": team.team_id,
+                    "playoff_teams": getattr(lg.settings, "playoff_team_count", None),
+                    "reg_season_end": getattr(lg.settings, "reg_season_count", None), "week": week,
                 }
                 opp = getattr(box, f"{them}_team")
                 if opp:
@@ -1634,6 +1636,11 @@ def build():
                 entry["proj_margin"] = round(entry["my_proj"] - entry["opp_proj"], 2)
             if (lg.get("settings") or {}).get("league_average_match"):
                 median_game(entry, matchups, sims, my_rid, proj_by_rid)
+                entry["median_game"] = True
+            ls = lg.get("settings") or {}
+            entry["playoff_teams"] = ls.get("playoff_teams")
+            entry["reg_season_end"] = (ls["playoff_week_start"] - 1) if ls.get("playoff_week_start") else None
+            entry["week"] = week
 
         out_leagues.append(entry)
 
@@ -3381,15 +3388,60 @@ function h2hDetail(l){
     ${lineupTable(l.opp_name ?? 'Opponent', l.opp_lineup)}
     <h3>This week · pts, proj final · win % for the left team${l.median_proj == null ? '' : ` · median game: top half win, line ≈ ${f2(l.median_proj)} proj · m% = chance of a top-half score`}</h3>
     <table>${(l.matchups || []).map(p => p.length === 2 ? row(p[0], p[1]) : '').join('')}</table>
-    <h3>Standings</h3>
-    ${(() => { const mx = (l.standings || []).some(t => t.max_pf != null); return `
-    <table><tr><th class="rk">#</th><th>Team</th><th class="r">W-L</th><th class="r">PF</th>${mx ? '<th class="r" title="optimal lineup every completed week; rank in grey">Max PF</th>' : ''}</tr>
-    ${(l.standings || []).map((t,i) => `<tr class="${t.rid === me ? 'me' : ''}">
-      <td class="rk num">${i+1}</td><td>${t.name}</td>
-      <td class="r num">${t.w}-${t.l}${t.t ? '-' + t.t : ''}</td><td class="r num">${f2(t.pf)}</td>
-      ${mx ? `<td class="r num">${t.max_pf == null ? '—' : `${f2(t.max_pf)} <span class="pos" style="font-size:11px">#${t.max_pf_rank}</span>`}</td>` : ''}</tr>`).join('')}`; })()}
-    </table>
+    ${standingsBlock(l)}
     ${maxRace(l)}</div>`;
+}
+
+let standMode = (() => { try { return localStorage.getItem('standMode') || 'now'; } catch(e){ return 'now'; } })();
+function setStandMode(m){ standMode = m; try { localStorage.setItem('standMode', m); } catch(e){} tick(); }
+function standingsWith(l, key){
+  // Standings after this week if each game ends on `key` ('pts' = as it stands,
+  // 'proj' = projected finals). Median leagues also give the top half of scores a win.
+  const rows = (l.standings || []).map(t => ({...t, res: ''}));
+  const by = new Map(rows.map(t => [String(t.rid), t]));
+  const sides = (l.matchups || []).flat().filter(x => x && by.has(String(x.rid)));
+  const started = sides.some(x => (x[key] ?? 0) > 0);
+  if (!started) return rows;
+  for (const p of l.matchups || []){
+    if (p.length !== 2) continue;
+    const [a, b] = p.map(x => by.get(String(x.rid)));
+    if (!a || !b) continue;
+    const va = p[0][key] ?? 0, vb = p[1][key] ?? 0;
+    if (va > vb){ a.w++; b.l++; a.res += 'W'; b.res += 'L'; }
+    else if (vb > va){ b.w++; a.l++; b.res += 'W'; a.res += 'L'; }
+    else { a.t = (a.t || 0) + 1; b.t = (b.t || 0) + 1; a.res += 'T'; b.res += 'T'; }
+  }
+  if (l.median_game){
+    const ranked = [...sides].sort((x, y) => (y[key] ?? 0) - (x[key] ?? 0));
+    const half = Math.floor(ranked.length / 2);
+    ranked.forEach((x, i) => { const t = by.get(String(x.rid)); if (i < half){ t.w++; t.res += 'W'; } else { t.l++; t.res += 'L'; } });
+  }
+  sides.forEach(x => { by.get(String(x.rid)).pf += x[key] ?? 0; });
+  return rows.sort((a, b) => (b.w + (b.t || 0) / 2) - (a.w + (a.t || 0) / 2) || b.pf - a.pf);
+}
+function standingsBlock(l){
+  const me = l.my_rid;
+  const regular = l.reg_season_end == null || l.week == null || l.week <= l.reg_season_end;
+  const mode = regular ? standMode : 'now';
+  const base = l.standings || [];
+  const rows = mode === 'now' ? base : standingsWith(l, mode === 'live' ? 'pts' : 'proj');
+  const was = new Map(base.map((t, i) => [String(t.rid), i]));
+  const mx = mode === 'now' && base.some(t => t.max_pf != null);
+  const cut = l.playoff_teams && regular ? l.playoff_teams : null;
+  const opt = (m, label, tip) => m === mode ? `<b>${label}</b>` : `<a href="#" title="${tip}" onclick="event.stopPropagation();setStandMode('${m}');return false">${label}</a>`;
+  const toggle = regular ? ` <span class="pos" style="font-weight:normal;font-size:13px">· ${opt('now', 'now', 'official, through last week')} · ${opt('live', 'live', 'if every game ended at the current score')} · ${opt('proj', 'projected', 'if projected finals hold')}</span>` : '';
+  const last = l.week != null && l.week === l.reg_season_end ? ` <span class="pos" style="font-weight:normal;font-size:12px">· last regular-season week${cut ? `, top ${cut} make the playoffs` : ''}</span>` : '';
+  const move = (t, i) => { if (mode === 'now') return ''; const d = was.get(String(t.rid)) - i;
+    return d > 0 ? ` <span class="long" style="font-size:11px">▲${d}</span>` : d < 0 ? ` <span class="short" style="font-size:11px">▼${-d}</span>` : ''; };
+  return `<h3>Standings${toggle}${last}</h3>
+    <table><tr><th class="rk">#</th><th>Team</th><th class="r">W-L</th>${mode === 'now' ? '' : '<th class="r" title="this week\'s result(s); median leagues have two games">Wk</th>'}<th class="r">PF</th>${mx ? '<th class="r" title="optimal lineup every completed week; rank in grey">Max PF</th>' : ''}</tr>
+    ${rows.map((t, i) => `<tr class="${String(t.rid) === String(me) ? 'me' : ''}"${cut && i === cut ? ' style="border-top:2px solid var(--short)"' : ''}>
+      <td class="rk num">${i+1}</td><td>${t.name}${move(t, i)}</td>
+      <td class="r num">${t.w}-${t.l}${t.t ? '-' + t.t : ''}</td>
+      ${mode === 'now' ? '' : `<td class="r num ${/W/.test(t.res) && !/L/.test(t.res) ? 'long' : /L/.test(t.res) && !/W/.test(t.res) ? 'short' : 'pos'}">${t.res || '—'}</td>`}
+      <td class="r num">${f2(t.pf)}</td>
+      ${mx ? `<td class="r num">${t.max_pf == null ? '—' : `${f2(t.max_pf)} <span class="pos" style="font-size:11px">#${t.max_pf_rank}</span>`}</td>` : ''}</tr>`).join('')}
+    </table>`;
 }
 
 function maxRace(l){
