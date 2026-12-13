@@ -63,6 +63,11 @@ CONFIG = {
     # (None = unknown, just count wins), "last_week": last week that pays}.
     # Paris: $50 buy-in, $10 a week for weeks 1-15 (16-17 are in the money anyway).
     "weekly_prize": {"1400335104223485952": {"amount": 10, "last_week": 15}},   # Paris
+    # Sleeper autosubs (one per team in Paris) aren't in the public API. List the
+    # known ones: when the starter is ruled out (final report, projection zeroed),
+    # the sub takes his slot here before Sleeper makes the swap at kickoff.
+    # league_id -> [(starter name, sub name)]
+    "autosubs": {"1400335104223485952": [("D'Andre Swift", "Rhamondre Stevenson")]},   # czhao724, Week 14
     "shared_leagues": [
         "1400335104223485952",   # Paris in 1795v2
         "1389721132256473088",   # Degenerates
@@ -696,6 +701,28 @@ def game_label(label, pl):
 
 def win_pct(a, b):
     return round(100 * float(np.mean(a > b) + 0.5 * np.mean(a == b)), 1)
+
+
+def apply_autosubs(lid, matchups, projections, players):
+    """CONFIG["autosubs"]: swap a ruled-out starter for his autosub in the matchup's
+    starters, so lineups, projections and chop % count the sub. Only once the
+    starter's projection has been zeroed (an Out after the final report, see
+    load_projections), and only if the sub is on that roster and not starting."""
+    pairs = CONFIG.get("autosubs", {}).get(lid) or []
+    if not pairs:
+        return
+    for m in matchups:
+        starters, roster = list(m.get("starters") or []), m.get("players") or []
+        by_name = {players.get(p, {}).get("name"): p for p in roster}
+        for out_name, sub_name in pairs:
+            out, sub = by_name.get(out_name), by_name.get(sub_name)
+            if not out or not sub or out not in starters or sub in starters:
+                continue
+            if players.get(out, {}).get("inj") in ("Out", "IR", "Sus", "PUP") and not projections.get(out) \
+                    and not (m.get("players_points") or {}).get(out):
+                starters[starters.index(out)] = sub
+                m["starters"] = starters
+                m.setdefault("autosubs", []).append((out, sub))
 
 
 def my_rid_missing(mine, by_roster):
@@ -1358,6 +1385,7 @@ def build():
                     (roster_players.get(m["roster_id"]) or any(p and p != "0" for p in (m.get("starters") or [])))]
         if not matchups:
             continue
+        apply_autosubs(lid, matchups, projections, players)
         by_roster = {m["roster_id"]: m for m in matchups}
 
         mine = next((r for r in rosters if r.get("owner_id") == uid), None)
