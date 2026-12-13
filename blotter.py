@@ -3013,9 +3013,15 @@ function historyChart(l, d){
   const x1 = Math.max(1, times.length - 1);
   const ys = shown.flatMap(t => t.series.map(p => p[idx])).filter(v => v != null);
   if (!ys.length) return chartFrame(l, d, '<div class="pos" style="padding:20px 0">Pick a team to plot.</div>');
-  // Y axis: 0-100 for chop %; otherwise round numbers that contain the data.
+  // Y axis: chop % from 0 up to just above the highest shown line, so it grows
+  // toward 100 as the week gets tense; otherwise round numbers that contain the data.
   let y0, y1, step;
-  if (mode === 'chop'){ y0 = 0; y1 = 100; step = 25; }
+  if (mode === 'chop'){
+    const mx = Math.max(...ys) + 2;
+    y0 = 0;
+    y1 = mx > 80 ? 100 : mx <= 50 ? Math.max(20, Math.ceil(mx / 10) * 10) : Math.ceil(mx / 20) * 20;
+    step = y1 <= 50 ? 10 : 20;
+  }
   else {
     y0 = Math.min(...ys, mode === 'pts' || mode === 'sweat' ? 0 : Infinity); y1 = Math.max(...ys);
     if (y1 - y0 < 10) y1 = y0 + 10;
