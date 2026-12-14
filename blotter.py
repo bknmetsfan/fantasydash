@@ -67,7 +67,7 @@ CONFIG = {
     # known ones: when the starter is ruled out (final report, projection zeroed),
     # the sub takes his slot here before Sleeper makes the swap at kickoff.
     # league_id -> [(starter name, sub name)]
-    "autosubs": {"1400335104223485952": [("D'Andre Swift", "Rhamondre Stevenson")]},   # czhao724, Week 14
+    "autosubs": {},             # e.g. {"<league_id>": [("D'Andre Swift", "Rhamondre Stevenson")]}
     "shared_leagues": [
         "1400335104223485952",   # Paris in 1795v2
         "1389721132256473088",   # Degenerates
@@ -1085,7 +1085,8 @@ def load_espn(week, players, games, stats):
             _, _, proj, det = sides[t.team_id]
             return {"rid": t.team_id, "name": t.team_name,
                     "pts": round(getattr(box, f"{which}_score") or 0.0, 2),
-                    "proj": round(sum(proj.values()), 2), "to_play": to_play(det)}
+                    "proj": round(sum(proj.values()), 2), "to_play": to_play(det),
+                    "lineup": lineup_rows(det, {**players, **extras}, stats)}
         league_matchups = []
         for b in boxes:
             pair = [x for x in (box_side(b, "home"), box_side(b, "away")) if x]
@@ -1569,7 +1570,8 @@ def build():
             side = lambda m: {"rid": m["roster_id"], "name": team_name(m["roster_id"]),
                               "pts": round(m.get("points") or 0.0, 2),
                               "proj": round(sum(proj_by_rid[m["roster_id"]][1].values()), 2),
-                              "to_play": to_play(proj_by_rid[m["roster_id"]][2])}
+                              "to_play": to_play(proj_by_rid[m["roster_id"]][2]),
+                              "lineup": lineup_rows(proj_by_rid[m["roster_id"]][2], players, stats)}
             entry["matchups"] = []
             for k, pair in by_mid.items():
                 if k is None:
@@ -3376,11 +3378,13 @@ function h2hDetail(l){
   const row = (a,b) => {
     const lead = a.pts - b.pts, plead = a.proj - b.proj;
     const cls = x => x > 0 ? 'long' : (x < 0 ? 'short' : '');
-    return `<tr class="${a.rid === me || b.rid === me ? 'me' : ''}">
+    const key = `mu:${l.league_id}:${a.rid}`, isOpen = open.has(key), can = a.lineup || b.lineup;
+    const detail = isOpen && can ? `<tr class="tdetail"><td colspan="8">${lineupTable(a.name, a.lineup)}${lineupTable(b.name, b.lineup)}</td></tr>` : '';
+    return `<tr class="${a.rid === me || b.rid === me ? 'me' : ''}"${can ? ` style="cursor:pointer" title="show both lineups" onclick="event.stopPropagation();toggle('${key}')"` : ''}>
       <td>${a.name}${rc(a)}</td><td class="r num ${cls(lead)}">${f2(a.pts)}</td><td class="r num pos">${f2(a.proj)}${med(a)}</td>
-      <td class="pos" style="padding:3px 10px">v</td>
+      <td class="pos" style="padding:3px 10px">${can ? `<span style="text-decoration:underline dotted">${isOpen ? '▾' : '▸'} v</span>` : 'v'}</td>
       <td>${b.name}${rc(b)}</td><td class="r num ${cls(-lead)}">${f2(b.pts)}</td><td class="r num pos">${f2(b.proj)}${med(b)}</td>
-      <td class="r num pos">${a.win_pct === undefined ? '' : `${Math.round(a.win_pct)}%`}</td></tr>`;
+      <td class="r num pos">${a.win_pct === undefined ? '' : `${Math.round(a.win_pct)}%`}</td></tr>${detail}`;
   };
   return `<div class="detail">
     ${lineupTable('Your lineup', l.lineup)}
