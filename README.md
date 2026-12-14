@@ -28,7 +28,8 @@ Live at https://fantasydash.fly.dev (basic auth, any username, password = the
   add a top-half win), PF, ▲/▼ moves, and a red line at the playoff cut (top 6 in all
   three leagues). Ties broken by PF; ESPN divisions aren't modelled. Live/projected only
   show through the last regular-season week. Click any matchup in the drill-down's
-  week scoreboard (the underlined "▸ v") to open both teams' lineups under it.
+  week scoreboard (the underlined "▸ v") to open both teams' lineups under it, each
+  with a collapsible bench. Your opponent's bench also shows under their lineup.
 - **Feed**: ESPN play-by-play for your players, priced in each league's scoring;
   benched players optional. Only the newest 60 plays, from games in progress (a
   restart drops finished games' plays). Players are matched from play text by

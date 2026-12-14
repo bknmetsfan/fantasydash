@@ -1086,7 +1086,8 @@ def load_espn(week, players, games, stats):
             return {"rid": t.team_id, "name": t.team_name,
                     "pts": round(getattr(box, f"{which}_score") or 0.0, 2),
                     "proj": round(sum(proj.values()), 2), "to_play": to_play(det),
-                    "lineup": lineup_rows(det, {**players, **extras}, stats)}
+                    "lineup": lineup_rows(det, {**players, **extras}, stats),
+                    "bench": bench_rows(getattr(box, f"{which}_lineup"))}
         league_matchups = []
         for b in boxes:
             pair = [x for x in (box_side(b, "home"), box_side(b, "away")) if x]
@@ -1571,7 +1572,8 @@ def build():
                               "pts": round(m.get("points") or 0.0, 2),
                               "proj": round(sum(proj_by_rid[m["roster_id"]][1].values()), 2),
                               "to_play": to_play(proj_by_rid[m["roster_id"]][2]),
-                              "lineup": lineup_rows(proj_by_rid[m["roster_id"]][2], players, stats)}
+                              "lineup": lineup_rows(proj_by_rid[m["roster_id"]][2], players, stats),
+                              "bench": lineup_rows(bench_det(m, proj_by_rid[m["roster_id"]][0]), players, stats)}
             entry["matchups"] = []
             for k, pair in by_mid.items():
                 if k is None:
@@ -3379,7 +3381,8 @@ function h2hDetail(l){
     const lead = a.pts - b.pts, plead = a.proj - b.proj;
     const cls = x => x > 0 ? 'long' : (x < 0 ? 'short' : '');
     const key = `mu:${l.league_id}:${a.rid}`, isOpen = open.has(key), can = a.lineup || b.lineup;
-    const detail = isOpen && can ? `<tr class="tdetail"><td colspan="8">${lineupTable(a.name, a.lineup)}${lineupTable(b.name, b.lineup)}</td></tr>` : '';
+    const withBench = x => lineupTable(x.name, x.lineup) + benchBlock({league_id: `${l.league_id}:${x.rid}`, bench_lineup: x.bench});
+    const detail = isOpen && can ? `<tr class="tdetail"><td colspan="8">${withBench(a)}${withBench(b)}</td></tr>` : '';
     return `<tr class="${a.rid === me || b.rid === me ? 'me' : ''}"${can ? ` style="cursor:pointer" title="show both lineups" onclick="event.stopPropagation();toggle('${key}')"` : ''}>
       <td>${a.name}${rc(a)}</td><td class="r num ${cls(lead)}">${f2(a.pts)}</td><td class="r num pos">${f2(a.proj)}${med(a)}</td>
       <td class="pos" style="padding:3px 10px">${can ? `<span style="text-decoration:underline dotted">${isOpen ? '▾' : '▸'} v</span>` : 'v'}</td>
@@ -3390,6 +3393,8 @@ function h2hDetail(l){
     ${lineupTable('Your lineup', l.lineup)}
     ${benchBlock(l)}
     ${lineupTable(l.opp_name ?? 'Opponent', l.opp_lineup)}
+    ${(() => { const o = (l.matchups || []).flat().find(x => x && String(x.rid) === String(oppRid(l)));
+      return o ? benchBlock({league_id: `${l.league_id}:opp`, bench_lineup: o.bench}) : ''; })()}
     <h3>This week · pts, proj final · win % for the left team${l.median_proj == null ? '' : ` · median game: top half win, line ≈ ${f2(l.median_proj)} proj · m% = chance of a top-half score`}</h3>
     <table>${(l.matchups || []).map(p => p.length === 2 ? row(p[0], p[1]) : '').join('')}</table>
     ${standingsBlock(l)}
