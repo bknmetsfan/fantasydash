@@ -68,6 +68,9 @@ CONFIG = {
     # the sub takes his slot here before Sleeper makes the swap at kickoff.
     # league_id -> [(starter name, sub name)]
     "autosubs": {},             # e.g. {"<league_id>": [("D'Andre Swift", "Rhamondre Stevenson")]}
+    # Guillotine leagues to keep on the page (as "spectating") after I'm chopped,
+    # so leaguemates' /l/<id> page, the chart and the chop log keep running.
+    "spectate_leagues": ["1400335104223485952"],   # Paris, Week 15+ 2026
     "shared_leagues": [
         "1400335104223485952",   # Paris in 1795v2
         "1389721132256473088",   # Degenerates
@@ -1201,6 +1204,8 @@ def log_snapshot(season, week, leagues):
             for t in pair:
                 trow.append((season, week, lg["league_id"], str(t["rid"]), t["name"]))
         tp = lg.get("my_to_play") or (None, None)
+        if lg.get("spectator"):
+            continue
         lrow.append((ts, season, week, lg["league_id"], lg["name"], lg["mode"],
                      lg.get("my_points"), lg.get("my_proj"),
                      lg.get("survive_pct", lg.get("win_pct")), lg.get("sens"),
@@ -1393,8 +1398,15 @@ def build():
         by_roster = {m["roster_id"]: m for m in matchups}
 
         mine = next((r for r in rosters if r.get("owner_id") == uid), None)
+        spectate = False
         if mine is None or my_rid_missing(mine, by_roster):
-            continue
+            # Out of a shared guillotine league: keep building it from a stand-in
+            # seat so leaguemates (/l/<id>), the chart and the chop log carry on;
+            # everything "mine" is stripped from the entry below.
+            if lid not in CONFIG["spectate_leagues"] or len(matchups) < 2:
+                continue
+            spectate = True
+            mine = next(r for r in rosters if r["roster_id"] == matchups[0]["roster_id"])
         my_rid = mine["roster_id"]
         my_m = by_roster.get(my_rid, {})
 
@@ -1409,6 +1421,8 @@ def build():
             or len(ids) == len(set(ids))
         )
 
+        if spectate and not is_pool:
+            continue
         scoring = lg.get("scoring_settings") or {}
         best_ball = bool((lg.get("settings") or {}).get("best_ball"))
 
@@ -1489,7 +1503,7 @@ def build():
             "my_to_play": to_play(my_det),
             "lineup": lineup_rows(my_det, players, stats),
             "_log": [r for rid, (_, _, det) in proj_by_rid.items()
-                     for r in log_rows(rid, rid == my_rid, det, players)],
+                     for r in log_rows(rid, rid == my_rid and not spectate, det, players)],
             # Best ball: the rest of the roster can still play its way into
             # the lineup, so the feed watches them too (tagged bench).
             "bench": [{"id": p, "pts": round((my_m.get("players_points") or {}).get(p) or 0.0, 2)}
@@ -1646,6 +1660,11 @@ def build():
             entry["reg_season_end"] = (ls["playoff_week_start"] - 1) if ls.get("playoff_week_start") else None
             entry["week"] = week
 
+        if spectate:
+            entry.update({"spectator": True, "starters": [], "starters_proj": {}, "players_points": {},
+                          "bench": [], "bench_lineup": [], "lineup": [], "sens": 0.0, "ref_sens": 0.0,
+                          "opp_starters": [], "opp_starters_proj": {}, "opp_players_points": {},
+                          "survive_pct": None, "top_pct": None})
         out_leagues.append(entry)
 
     # Manual teams join the exposure book but have no live scoring of their own.
@@ -3338,7 +3357,7 @@ function poolDetail(l){
   // in live order, low -> high).
   const n = l.field.length;
   const lrank = Object.fromEntries(l.field.map((t,i) => [t.rid, n - i]));
-  const me = l.my_rid;
+  const me = l.spectator ? null : l.my_rid;
   const proj = [...l.field].sort((a,b) => b.proj - a.proj);
   const jail = l.field.some(t => t.jail);
   return `<div class="detail">
@@ -3359,9 +3378,9 @@ function poolDetail(l){
     }).join('')}
     </table>
     ${l.prize ? prizeBlock(l) : ''}
-    ${lineupTable('Your lineup', l.lineup)}
+    ${l.spectator ? '' : `${lineupTable('Your lineup', l.lineup)}
     ${benchBlock(l)}
-    ${lineupTable(`${l.proj_ref.name}`, l.ref_lineup)}
+    ${lineupTable(`${l.proj_ref.name}`, l.ref_lineup)}`}
     </div>`;
 }
 
@@ -3469,24 +3488,40 @@ function maxRace(l){
 
 function prizeBlock(l){
   // Week's-high-score side game: this week's leader, every past winner, the tally.
-  const p = l.prize, me = String(l.my_rid);
+  const p = l.prize, me = l.spectator ? null : String(l.my_rid);
   const money = n => p.amount ? ` · $${n}` : '';
   const rows = p.weeks.map(w => {
     const mine = w.scores[me], rank = mine == null ? null : Object.values(w.scores).filter(v => v > mine).length + 1;
     return `<tr class="${w.rid === me ? 'me' : ''}"><td class="num">${w.week}</td><td>${w.name}</td><td class="r num">${f2(w.pts)}</td>
       <td class="r num pos">${w.margin == null ? '—' : '+' + f2(w.margin)}</td>
-      <td class="r num pos">${mine == null ? '—' : `${f2(mine)} <span style="font-size:11px">(#${rank} of ${Object.keys(w.scores).length})</span>`}</td></tr>`;
+      ${me ? `<td class="r num pos">${mine == null ? '—' : `${f2(mine)} <span style="font-size:11px">(#${rank} of ${Object.keys(w.scores).length})</span>`}</td>` : ''}</tr>`;
   }).join('');
   // Folded by default (one header line); a click opens the history and the choice is remembered.
   const id = 'prize-' + l.league_id, c = userToggled.has(id) ? collapsed.has(id) : true;
   const head = `<h3 style="cursor:pointer" onclick="event.stopPropagation(); setSection('${id}', ${!c})"><span class="caret">${c ? '▸' : '▾'}</span> Weekly high score${p.amount ? ` · $${p.amount} a week` : ''} · leading now: ${p.leader.name} ${f2(p.leader.pts)} · projected: ${p.proj_leader.name} ${f2(p.proj_leader.proj)}</h3>`;
   if (c) return head;
   return `${head}
-    ${p.weeks.length ? `<table><tr><th>Wk</th><th>Winner</th><th class="r">Pts</th><th class="r">Over 2nd</th><th class="r">${l.team ? l.team : 'You'}</th></tr>${rows}</table>
+    ${p.weeks.length ? `<table><tr><th>Wk</th><th>Winner</th><th class="r">Pts</th><th class="r">Over 2nd</th>${me ? `<th class="r">${l.team ? l.team : 'You'}</th>` : ''}</tr>${rows}</table>
     <div class="pos" style="font-size:12.5px;margin:4px 0 10px">Season: ${p.tally.map(t => `${t.name} ×${t.wins}${money(t.won)}`).join(' · ')}</div>` : '<div class="pos">No completed weeks yet.</div>'}`;
 }
 
+function spectateCard(l){
+  // A shared guillotine league we've been chopped from: the field's picture, no "you".
+  const fav = [...l.field].sort((a, b) => b.chop_pct - a.chop_pct)[0];
+  const projLast = [...l.field].sort((a, b) => a.proj - b.proj)[0], liveLast = l.field[0];
+  return `<div class="chop" onclick="toggle('${l.league_id}')">
+    <div class="l1">
+      <span class="lg">${l.name} <span class="pos">· spectating · ${l.field_size} left</span></span>
+      <span class="num r1"><span class="pos">chop favourite</span> <span class="big short">${fav.name} ${Math.round(fav.chop_pct)}%</span></span>
+    </div>
+    <div class="l2 num pos">
+      <span>proj last: ${projLast.name} ${f2(projLast.proj)}</span>
+      <span>live last: ${liveLast.name} ${f2(liveLast.pts)} · leaguemate page <a href="/l/${l.league_id}" onclick="event.stopPropagation()">/l/${l.league_id}</a></span>
+    </div>
+  </div>${open.has(l.league_id) ? poolDetail(l) : ''}`;
+}
 function chopCard(l){
+  if (l.spectator) return spectateCard(l);
   const m = l.margin, size = l.field_size;
   const cls = m <= 0 ? 'danger' : (m < 8 ? 'thin' : '');
   const verdict = l.rank === size ? `on the block, ${(-m).toFixed(2)} behind ${l.ref.name}` : (m <= 0 ? 'tied at the line' : 'above the line');
@@ -3657,7 +3692,7 @@ async function tick(){
   if (LEAGUE_ID) return leagueTick(d);
   FAV = d.favorite;
 
-  const pools = d.leagues.filter(l => l.mode === 'pool').sort((a,b) => a.survive_pct - b.survive_pct);
+  const pools = d.leagues.filter(l => l.mode === 'pool').sort((a,b) => (a.spectator - b.spectator) || (a.survive_pct - b.survive_pct));
   const h2h   = d.leagues.filter(l => l.mode === 'h2h');
   const manual= d.leagues.filter(l => l.mode === 'manual');
   const errors= d.leagues.filter(l => l.mode === 'error');

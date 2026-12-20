@@ -19,6 +19,10 @@ Live at https://fantasydash.fly.dev (basic auth, any username, password = the
   at those cards. Paris also tracks the weekly high score ($10 a week, Weeks 1–15,
   `CONFIG["weekly_prize"]`); the block shows one line (leader and projected leader)
   until you click it open for the week-by-week winners, and the browser remembers it.
+- **Spectating**: a guillotine league in `CONFIG["spectate_leagues"]` stays on the page
+  after you're chopped, as a "spectating" card (chop favourite, field table, weekly high
+  score), so the leaguemate page `/l/<id>`, the chart and the chop log keep running. Its
+  players don't count in your Feed or Exposure. Paris is listed for the rest of 2026.
 - **Head to head**: win %, plus the vs-median game and Max PF in the dynasty leagues.
   W-L records show beside you and your opponent on each row and beside every team in
   the drill-down's week scoreboard (Sleeper records include the median game).
