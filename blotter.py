@@ -2568,7 +2568,9 @@ def history_payload(lid, week, season):
     except sqlite3.OperationalError:          # nothing logged yet
         con.close()
         return {"week": week, "weeks": [], "league_id": lid, "teams": []}
-    weeks = [w for (w,) in con.execute("SELECT DISTINCT week FROM leagues WHERE season=? AND league_id=? ORDER BY week",
+    # Weeks with chart data. team_snaps, not the leagues log: spectated leagues
+    # (CONFIG["spectate_leagues"]) write no leagues rows.
+    weeks = [w for (w,) in con.execute("SELECT DISTINCT week FROM team_snaps WHERE season=? AND league_id=? ORDER BY week",
                                        (season, lid)).fetchall()]
     if week is None:
         week = (weeks[-1] if weeks else None) or (_cache["data"] or {}).get("week") or 1
