@@ -41,6 +41,8 @@ Live at https://fantasydash.fly.dev (basic auth, any username, password = the
   "All plays" (checkbox, remembered per browser) shows every play from the games in
   progress (last ~150), with your players still tagged; each play shows the score after it and, above
   the play text, the down and distance before the snap (none on kickoffs and PATs).
+  The leaguemate page has the same checkbox: its normal feed follows the picked team and
+  its nearest rival, "all plays" shows everything with each starter's team named.
 - **Exposure**: per player, how much each fantasy point matters across leagues.
 - **Waivers** (main page only): optimal lineup, slot holes, field FAAB, free agents
   ranked by Δ to your lineup this week and over three weeks (bye-aware), rest-of-season

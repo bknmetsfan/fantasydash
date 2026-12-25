@@ -1347,11 +1347,11 @@ def shared_pool_view(entry, field, pfield, sims, proj_by_rid, players, stats):
         for r in t["lineup"]:
             roster.setdefault(r["pid"], {"id": r["pid"], "name": r["name"], "team": r["team"],
                                          "pts": r["act"], "for": ["_"], "against": []})
-    feed = build_feed(list(roster.values()), None, {"_": {"scoring": entry.get("scoring")}})
-    for e in feed:                      # the "_" tag was only for pricing
+    feed, feed_all = build_feed(list(roster.values()), None, {"_": {"scoring": entry.get("scoring")}}, with_all=True)
+    for e in feed + feed_all:           # the "_" tag was only for pricing
         for pp in e["players"]:
             pp["for"] = []
-    return {"teams": teams, "feed": feed, "field": field, "prize": entry.get("prize")}
+    return {"teams": teams, "feed": feed, "feed_all": feed_all, "field": field, "prize": entry.get("prize")}
 
 
 # ----------------------------------------------------------------------------
@@ -1860,6 +1860,7 @@ def api_league(lid):
         return jsonify({"error": "league not found"}), 404
     return jsonify({"week": data["week"], "updated": data["updated"], "stale": data.get("stale"),
                     "name": lg["name"], "teams": lg["shared"]["teams"], "feed": lg["shared"]["feed"],
+                    "feed_all": lg["shared"].get("feed_all"),
                     "field": lg["shared"]["field"], "prize": lg["shared"].get("prize")})
 
 
@@ -3622,7 +3623,10 @@ function feedFilter(feed){
 }
 function satToggle(){
   return `<label class="pos" style="font-size:12px;display:inline-block;margin:0 0 6px" onclick="event.stopPropagation()"><input type="checkbox" ${feedSat ? 'checked' : ''} onchange="setFeedSat(this.checked)"> include benched players</label>`
-    + `<label class="pos" style="font-size:12px;display:inline-block;margin:0 0 6px 14px" onclick="event.stopPropagation()"><input type="checkbox" ${feedAll ? 'checked' : ''} onchange="setFeedAll(this.checked)"> all plays</label>`;
+    + allToggle();
+}
+function allToggle(){
+  return `<label class="pos" style="font-size:12px;display:inline-block;margin:0 0 6px 14px" onclick="event.stopPropagation()"><input type="checkbox" ${feedAll ? 'checked' : ''} onchange="setFeedAll(this.checked)"> all plays</label>`;
 }
 // "All plays": every play from the games in progress, yours still tagged.
 let feedAll = (() => { try { return localStorage.getItem('feedAll') === '1'; } catch(e){ return false; } })();
@@ -3670,7 +3674,15 @@ function leagueTick(d){
         .map(p => ({...p, for: mine.has(p.id) ? ['you'] : [], against: theirs.has(p.id) ? [me.proj_ref.name] : [],
                     deltas: {you: (p.deltas || {})._, [me.proj_ref.name]: (p.deltas || {})._}}))}))
       .filter(e => e.players.length);
-    html += section('feed', 'Feed', feedRows(feed), feed.length, !feed.length);
+    // "All plays": everything in progress; your starters under "Yours in", every
+    // other team's under "Against in" with the team's name.
+    const owner = {};
+    d.teams.forEach(t => (t.lineup || []).forEach(r => { owner[r.pid] = t.team; }));
+    const every = (d.feed_all || []).map(e => ({...e, players: e.players.filter(p => owner[p.id]).map(p => {
+      const tag = mine.has(p.id) ? 'you' : owner[p.id];
+      return {...p, for: mine.has(p.id) ? [tag] : [], against: mine.has(p.id) ? [] : [tag], deltas: {[tag]: (p.deltas || {})._}}; })}));
+    const fd = feedAll ? every : feed;
+    html += section('feed', 'Feed', allToggle() + feedRows(fd, feedAll), fd.length, !fd.length && !feedAll);
     html += chartSection([me]);
   } else {
     html += `<div class="pos" style="margin:12px 0 20px">Pick your team to see your margin, survival odds and lineup.</div>`;
